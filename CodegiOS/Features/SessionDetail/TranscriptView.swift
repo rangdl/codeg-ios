@@ -59,6 +59,7 @@ extension EnvironmentValues {
 /// scrolls up (see the windowing section below). This bounds the on-open work —
 /// decode aside, both node construction and the initial `List` layout become
 /// O(window) rather than O(history).
+@MainActor
 struct TranscriptView<Header: View>: View {
     let turns: [MessageTurn]
     let pendingUserTurns: [MessageTurn]
@@ -131,6 +132,14 @@ struct TranscriptView<Header: View>: View {
     /// auto-follow (only follow streamed tokens when true). Starts true so a fresh
     /// open follows.
     @State private var stuckToBottom = true
+    /// Rich content (code blocks, images) keeps measuring taller for a few frames
+    /// after the first layout — on a long session a single `scrollToBottom` often
+    /// stops short. While this is set, every metrics report re-pins until the
+    /// viewport truly reaches the end (or the reader takes over).
+    @State private var initialPinPending = false
+    /// Only the first appearance auto-pins; returning from a pushed screen keeps
+    /// the reader where they were.
+    @State private var hasDoneInitialPin = false
     /// The list's own scroll view, for moving to its bottom EDGE. Following the
     /// stream and re-pinning never scroll to a row: SwiftUI resolves a row
     /// scroll to an index when it is asked for and applies it with the next
@@ -138,12 +147,20 @@ struct TranscriptView<Header: View>: View {
     /// had just added — the stale index then points past the end and UIKit
     /// throws (`scroll to an out-of-bounds item`).
     @State private var scrollBox = TranscriptScrollBox()
-    /// Last bottom-edge reading, so the metrics callback can hand the follow
-    /// logic its `old` value the way `onScrollGeometryChange` did.
-    @State private var lastBottomEdge: BottomEdge? = nil
-    /// Whether the reader was in the "near the top" zone on the previous
-    /// metrics report, so paging fires on the crossing only.
-    @State private var wasNearTop = false
+    /// Scroll-follow bookkeeping that must NOT be `@State`: the metrics callback
+    /// writes it on every scrolled pixel / content change, and a `@State` write
+    /// would re-run `body` (re-diffing every row) each time — the other half of
+    /// the scroll stutter. A reference holder keeps it without invalidating the
+    /// view (same trick as `persistedMemo`).
+    private final class ScrollFollowState {
+        /// Last bottom-edge reading, so the metrics callback can hand the follow
+        /// logic its `old` value the way `onScrollGeometryChange` did.
+        var lastBottomEdge: BottomEdge?
+        /// Whether the reader was in the "near the top" zone on the previous
+        /// metrics report, so paging fires on the crossing only.
+        var wasNearTop = false
+    }
+    @State private var scrollFollow = ScrollFollowState()
 
     // MARK: Windowing
     //
@@ -341,6 +358,9 @@ struct TranscriptView<Header: View>: View {
             onLoadOlderTurns()
             return
         }
+        // Capture the viewport before the page is inserted ABOVE it, so the
+        // resulting height jump can be compensated (see the metrics callback).
+        scrollBox.anchorForPrepend()
         isLoadingEarlier = true
         windowStartTurn = snappedStart(cur - pageTurns)
         Task { @MainActor in
@@ -434,15 +454,40 @@ struct TranscriptView<Header: View>: View {
             // across keyboard / compose-bar inset changes.
             // iOS 16 has no `.onScrollGeometryChange`, so the metrics come from
             // the enclosing `UIScrollView` (see `ScrollMetrics.swift`).
+            // ONE reader for both scroll behaviours. Two `.codegOnScrollMetricsChange`
+            // meant two independent KVO watchers on contentOffset/contentSize/
+            // contentInset/bounds, each resolving the scroll view and dispatching a
+            // closure to the main queue on every scrolled pixel — the dominant cost
+            // while scrolling. They now share a single reader and one dispatch.
             .codegOnScrollMetricsChange { metrics, _ in
+                // A page of older turns inserted ABOVE the viewport leaves the
+                // content offset at the same pixel, so the reader appears to jump
+                // to the new page's top ("加载后直接定位到上一条开头"). Shift the
+                // offset by exactly the height added above to hold their place,
+                // then let the next pass (this one's geometry is stale) run.
+                if scrollBox.applyPrependAnchor(newContentHeight: metrics.contentHeight) { return }
+
+                // --- Follow the streamed tail ---
                 let new = BottomEdge(offset: metrics.offsetY,
                                      visibleBottom: metrics.containerHeight - metrics.bottomInset,
                                      contentHeight: metrics.contentHeight)
                 // First report after mount has no previous edge; using the
                 // new one makes the follow logic see "no movement".
-                let old = lastBottomEdge ?? new
-                lastBottomEdge = new
+                let old = scrollFollow.lastBottomEdge ?? new
+                scrollFollow.lastBottomEdge = new
                 let readerScrolling = scrollBox.scrollView.map { $0.isTracking || $0.isDecelerating } ?? false
+                // First open: keep pinning until the content stops measuring
+                // taller, so a long session lands at the real bottom rather than
+                // wherever the first (possibly short) layout put it. The reader
+                // taking hold — or actually reaching the end — ends it.
+                if initialPinPending {
+                    if readerScrolling || new.hidden <= 0.5 {
+                        initialPinPending = false
+                    } else {
+                        pinBottomEdge()
+                        return
+                    }
+                }
                 switch BottomFollow.action(old: old, new: new, following: stuckToBottom,
                                            readerScrolling: readerScrolling,
                                            readerJustToggled: readerJustToggled,
@@ -458,23 +503,25 @@ struct TranscriptView<Header: View>: View {
                     if !following { scrollBox.stopGlide() }
                     onPinnedChange(following)
                 }
-            }
-            // Reveal older turns as the user scrolls toward the top. Mapped to a
-            // Bool so `action` fires only when crossing into the near-top zone (not
-            // every pixel); inserting rows above shifts the user out of the zone, so
-            // it re-arms naturally for the next page on the next upward scroll.
-            .codegOnScrollMetricsChange { metrics, _ in
-                // Fire on the crossing only: the raw reader reports every pixel,
-                // where the old `onScrollGeometryChange(for: Bool.self)` fired
-                // once per change of this derived value.
+
+                // --- Reveal older turns as the reader approaches the top ---
+                // Fire on the crossing only, not every pixel. Crucially, latch
+                // `wasNearTop` ONLY when a page was actually asked for: if one is
+                // still in flight (or the local reveal is cooling down) we leave it
+                // false, so the next report — the content-grow one that follows the
+                // page landing — retries instead of forcing the reader to scroll
+                // away and back ("滑到顶不加载，得下滑一段再上滑"). `!stuckToBottom`
+                // still rejects the transient near-top geometry while the list is
+                // settling onto the bottom anchor at open.
                 let nearTop = (metrics.offsetY + metrics.topInset) < loadEarlierThreshold
-                guard nearTop != wasNearTop else { return }
-                wasNearTop = nearTop
-                // `!stuckToBottom` rejects the transient near-top geometry reported
-                // while the list is still settling onto the bottom anchor at open —
-                // otherwise a fresh open would immediately page in older history.
-                if nearTop, !stuckToBottom, !headLoaded, !isLoadingEarlier, !isLoadingOlderTurns {
+                guard nearTop != scrollFollow.wasNearTop else { return }
+                if nearTop {
+                    guard !stuckToBottom, !headLoaded,
+                          !isLoadingEarlier, !isLoadingOlderTurns else { return }
+                    scrollFollow.wasNearTop = true
                     loadEarlier()
+                } else {
+                    scrollFollow.wasNearTop = false
                 }
             }
             // Streamed growth is followed off the layout (above); a tick that
@@ -494,7 +541,13 @@ struct TranscriptView<Header: View>: View {
                 onPinnedChange(true)
                 scrollToBottom()
             }
-            .onAppear { scrollToBottom() }
+            .onAppear {
+                if !hasDoneInitialPin {
+                    hasDoneInitialPin = true
+                    initialPinPending = true
+                }
+                scrollToBottom()
+            }
             .onChange(of: resetToken) { _ in windowStartTurn = nil }
             .onChange(of: jumpRequest) { request in
                 if let request { jump(to: request, proxy: proxy) }
@@ -549,6 +602,30 @@ final class TranscriptScrollBox {
     /// Drives the glide, one step per frame; nil when it rests.
     private var link: CADisplayLink?
     private var lastStep: CFTimeInterval = 0
+
+    /// Viewport captured just before a page of older turns is inserted ABOVE the
+    /// list, so the insert can be compensated and the reader keeps their place.
+    private var prependAnchor: (height: CGFloat, offset: CGFloat)?
+
+    /// Record where the viewport is, so a following prepend can be compensated.
+    func anchorForPrepend() {
+        guard let scrollView else { return }
+        prependAnchor = (scrollView.contentSize.height, scrollView.contentOffset.y)
+    }
+
+    /// If a prepend was recorded and the content has since grown, shift the
+    /// offset by the height added above and return true — the caller's metrics
+    /// reading is then stale, so it should skip the rest of that pass. One-shot:
+    /// cleared once applied.
+    func applyPrependAnchor(newContentHeight: CGFloat) -> Bool {
+        guard let scrollView, let anchor = prependAnchor else { return false }
+        let added = newContentHeight - anchor.height
+        guard added > 1 else { return false }
+        prependAnchor = nil
+        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x,
+                                            y: anchor.offset + added), animated: false)
+        return true
+    }
 
     /// Time constant of the glide: each frame covers the share of the way
     /// left that this much time would — ~95% of a step's height in ~0.27 s,

@@ -4311,8 +4311,23 @@ final class SessionDetailViewModel: ObservableObject {
     // MARK: - Scroll
 
     private func requestScrollToBottom() {
-        scrollTick &+= 1
+        // Streamed deltas arrive many times a second, and each `scrollTick` bump
+        // re-runs the whole transcript view (re-diffing every row) just to nudge
+        // the bottom — that rerun, not the streaming text itself (its live leaves
+        // repaint on their own via `@Bindable`), is what made scrolling stutter
+        // while the agent was replying. Coalesce them to one tick per window,
+        // matching the text's own 50 ms coalescing.
+        guard !scrollCoalesceScheduled else { return }
+        scrollCoalesceScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self else { return }
+            self.scrollCoalesceScheduled = false
+            self.scrollTick &+= 1
+        }
     }
+
+    /// A coalesced scroll-to-bottom is already scheduled (see `requestScrollToBottom`).
+    private var scrollCoalesceScheduled = false
 
     /// Force the transcript to re-pin to the bottom even if the user had scrolled
     /// up (their own send / initial load).

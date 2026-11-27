@@ -63,10 +63,7 @@ private struct CodegScrollMetricsReader: UIViewRepresentable {
                 }
                 return
             }
-            guard sv !== scrollView else {
-                report()
-                return
-            }
+            guard sv !== scrollView else { return }
             detach()
             scrollView = sv
             sv.addObserver(self, forKeyPath: "contentOffset", options: [.new], context: nil)
