@@ -42,7 +42,7 @@ struct SettingsView: View {
         }
         .screenTitle("Settings", compact: horizontalSizeClass == .compact)
         .navigationDestination(for: SettingsLeaf.self) { leaf in
-            leaf.destination(store: store, selectedServerID: selectedServerID)
+            leaf.destination(store: store, selectedServerID: selectedServerID, versionModel: versionModel)
         }
         .task(id: selectedServerID) {
             await versionModel.load(selectedServer.flatMap { store.client(for: $0) })
@@ -104,17 +104,16 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Destination-based rows
+    // MARK: - Value-based rows
     //
-    // Appearance and About push concrete screens (not `SettingsLeaf` values), so
-    // they use `NavigationLink { destination }` with the shared grouped label.
+    // Appearance, Language and About push through the same `SettingsLeaf`
+    // destination as every other row: mixing a view-based `NavigationLink` into
+    // this stack hangs iOS 16 on the first push.
 
     /// Appearance pushes the theme/accent screen. The leading glyph mirrors the
     /// current mode, and the detail shows the live selection (e.g. "System · Mint").
     private var appearanceRow: some View {
-        NavigationLink {
-            AppearanceSettingsView()
-        } label: {
+        NavigationLink(value: SettingsLeaf.appearance) {
             SettingsGroupedRowLabel(
                 icon: appearance.mode.symbol,
                 title: "Appearance",
@@ -129,9 +128,7 @@ struct SettingsView: View {
     /// Language pushes the app display-language picker; the detail shows the
     /// current choice (e.g. "中文"), re-resolved live with the app language.
     private var languageRow: some View {
-        NavigationLink {
-            LanguageSettingsView()
-        } label: {
+        NavigationLink(value: SettingsLeaf.language) {
             SettingsGroupedRowLabel(
                 icon: "globe",
                 title: "Language",
@@ -144,9 +141,7 @@ struct SettingsView: View {
     /// About (last): pushes the detail screen carrying the app + server version.
     /// `versionModel` is pre-loaded by the `.task` above so it's ready on arrival.
     private var aboutRow: some View {
-        NavigationLink {
-            AboutView(versionModel: versionModel, serverName: selectedServer?.name)
-        } label: {
+        NavigationLink(value: SettingsLeaf.about) {
             SettingsGroupedRowLabel(icon: "info.circle.fill", title: "About")
         }
         .buttonStyle(.plain)

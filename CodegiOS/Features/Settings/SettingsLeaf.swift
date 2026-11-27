@@ -21,6 +21,9 @@ enum SettingsLeaf: String, Hashable, CaseIterable, Identifiable {
     case automations
     case tokenUsage
     case system
+    case appearance
+    case language
+    case about
 
     var id: String { rawValue }
 
@@ -48,6 +51,9 @@ enum SettingsLeaf: String, Hashable, CaseIterable, Identifiable {
         case .automations: "Automations"
         case .tokenUsage: "Token Usage"
         case .system: "System"
+        case .appearance: "Appearance"
+        case .language: "Language"
+        case .about: "About"
         }
     }
 
@@ -65,13 +71,21 @@ enum SettingsLeaf: String, Hashable, CaseIterable, Identifiable {
         case .automations: "clock.badge.checkmark"
         case .tokenUsage: "chart.bar.fill"
         case .system: "gearshape.2.fill"
+        case .appearance: "circle.lefthalf.filled"
+        case .language: "globe"
+        case .about: "info.circle.fill"
         }
     }
 
     /// The screen this leaf pushes.
     @MainActor @ViewBuilder
-    func destination(store: ServerStore, selectedServerID: ServerProfile.ID?) -> some View {
-        let client = store.servers.first { $0.id == selectedServerID }.flatMap { store.client(for: $0) }
+    func destination(
+        store: ServerStore,
+        selectedServerID: ServerProfile.ID?,
+        versionModel: ServerVersionModel? = nil
+    ) -> some View {
+        let server = store.servers.first { $0.id == selectedServerID }
+        let client = server.flatMap { store.client(for: $0) }
         switch self {
         case .general:
             GeneralSettingsView(client: client)
@@ -97,6 +111,12 @@ enum SettingsLeaf: String, Hashable, CaseIterable, Identifiable {
             TokenUsageSettingsView(client: client)
         case .system:
             SystemSettingsView(client: client)
+        case .appearance:
+            AppearanceSettingsView()
+        case .language:
+            LanguageSettingsView()
+        case .about:
+            AboutView(versionModel: versionModel ?? ServerVersionModel(), serverName: server?.name)
         }
     }
 }
