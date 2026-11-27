@@ -103,8 +103,17 @@ final class ServerStatusModel: ObservableObject {
             // seconds — one unreachable host no longer strands every other row
             // in `.checking`. Apply only if it's still the latest probe for that
             // server (a newer refresh supersedes a slower older one).
-            for await (id, status) in group where tokens[id] == generations[id] {
-                statuses[id] = status
+            for await (id, status) in group {
+                #if compiler(>=6.0)
+                if tokens[id] == generations[id] { statuses[id] = status }
+                #else
+                // Swift 5.9 rejects writing an actor-isolated property inside a
+                // `for await` (inout passed to an async call); hop instead, and
+                // keep the same "apply as it resolves" behaviour.
+                Task { @MainActor in
+                    if tokens[id] == generations[id] { statuses[id] = status }
+                }
+                #endif
             }
         }
     }

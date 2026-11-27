@@ -273,6 +273,7 @@ private struct BackgroundSubAgentRow: View {
 
 /// A codeg delegation: who runs it and what it was asked. No stop — that is
 /// the parent agent's (`cancel_delegation`).
+@MainActor
 private struct DelegationRunRow: View {
     let run: LiveRuns.DelegationRun
     let accent: Color

@@ -91,7 +91,11 @@ final class WebRenderHost {
         _ = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
         ) { [weak self] _ in
+            #if compiler(>=6.0)
             MainActor.assumeIsolated { self?.trimForMemoryWarning() }
+            #else
+            DispatchQueue.main.async { self?.trimForMemoryWarning() }
+            #endif
         }
     }
 

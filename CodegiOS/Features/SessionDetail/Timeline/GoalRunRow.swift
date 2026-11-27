@@ -105,6 +105,7 @@ enum GoalRowText {
 /// as soon as it holds anything (its steps arrive after its header does), it
 /// folds again once it settles (the answer has been lifted out of it by
 /// then), and a failed goal opens to say why.
+@MainActor
 struct GoalRunRow: View {
     let goal: ActivityGoalStep
     let agent: AgentType

@@ -5,6 +5,7 @@ import SwiftUI
 /// destination — color, path, branch, default agent, and a live running count.
 /// Data rides the shared `ActivityModel` snapshot (folders + conversations),
 /// so this adds no new requests.
+@MainActor
 struct ProjectListView: View {
     @ObservedObject var activity: ActivityModel
     let client: CodegClient?
@@ -175,6 +176,7 @@ private enum FolderRowMetrics {
 /// active, otherwise the relative last-opened time — and a chevron marking the
 /// drill-in. Borderless: the enclosing grouped card draws the surface. (No agent
 /// icon — the default agent belongs in the folder's detail, not its list row.)
+@MainActor
 private struct ProjectRow: View {
     let folder: FolderDetail
     let runningCount: Int

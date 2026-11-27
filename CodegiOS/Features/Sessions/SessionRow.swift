@@ -5,6 +5,7 @@ import SwiftUI
 /// anchors the left, the title fills the middle, and the trailing edge shows a
 /// live pulse while running or a compact relative time otherwise. Selection
 /// (iPad) tints a subtle rounded background rather than drawing a card border.
+@MainActor
 struct SessionRow: View {
     let conversation: ConversationSummary
     let isSelected: Bool

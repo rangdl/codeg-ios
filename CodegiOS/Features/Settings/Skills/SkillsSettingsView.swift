@@ -3,6 +3,7 @@ import SwiftUI
 /// Markdown skill files per agent. A pinned agent selector at the top (a dropdown
 /// on a material strip) chooses whose skills to show; below it the selected agent's
 /// skills grouped by scope, with an add/edit markdown sheet.
+@MainActor
 struct SkillsSettingsView: View {
     @StateObject private var model: SkillsSettingsModel
     @State private var editorRoute: EditorRoute?
@@ -265,6 +266,7 @@ private struct ReadOnlyBadge: View {
 /// current one). With a single agent it degrades to a static pill — no chevron, no
 /// menu. The closed pill uses the icon's original colors or configured agent tint;
 /// the menu itself is a text list (iOS tints menu glyphs monochrome regardless).
+@MainActor
 private struct AgentSelectorPill: View {
     let agents: [AgentType]
     let selected: AgentType?

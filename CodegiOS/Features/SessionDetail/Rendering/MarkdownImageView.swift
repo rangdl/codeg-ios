@@ -19,6 +19,7 @@ import UIKit
 /// transcript re-parses every ~50 ms, and the task's id — the image's cache
 /// key and decode size — stays the same across those re-parses, so nothing is
 /// read twice.
+@MainActor
 struct MarkdownImageBlock: View {
     let image: MarkdownImageRef
 
@@ -278,6 +279,7 @@ extension View {
 
 /// Full-screen image: pinch / double-tap to zoom, drag to pan, with copy and
 /// share. Dark whatever the app's appearance, like any photo viewer.
+@MainActor
 struct MarkdownImageViewer: View {
     let input: MarkdownImageViewerInput
 

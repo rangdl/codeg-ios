@@ -328,7 +328,14 @@ enum AccentPalette: Int, CaseIterable, Identifiable {
 /// (`UITraitBridgedEnvironmentKey`, iOS 17+). iOS 16 has no custom traits, so
 /// this global plus ``codegRefreshAccentTrait()`` gives the same live recolor:
 /// `Theme.accent` is a dynamic `UIColor` that reads this on every resolve.
+// `nonisolated(unsafe)` is Swift 5.10+; Xcode 15.2 (Swift 5.9) parses it as a
+// top-level expression and fails. Older toolchains don't need it (no strict
+// concurrency checking), so the plain declaration is equivalent there.
+#if compiler(>=5.10)
 nonisolated(unsafe) var codegCurrentAccentPalette: AccentPalette = .neutral
+#else
+var codegCurrentAccentPalette: AccentPalette = .neutral
+#endif
 
 /// Force every dynamic color (incl. `Theme.accent`) to re-resolve without
 /// rebuilding the SwiftUI tree: flipping `overrideUserInterfaceStyle` there and

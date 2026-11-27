@@ -3,6 +3,7 @@ import SwiftUI
 /// Add / Edit / View a single agent skill (Markdown). On edit the content is
 /// fetched on appear; a `readOnly` skill is shown without a Save action. New
 /// skills are created at global scope (folder-scoped skills are deferred).
+@MainActor
 struct SkillEditorSheet: View {
     enum Mode {
         case create

@@ -168,6 +168,7 @@ struct MessageNavigatorSheet: View {
 
 /// One message: its number in a pill, its first words over two lines, then
 /// when it was sent and what its round changed.
+@MainActor
 private struct MessageNavRow: View {
     @Environment(\.locale) private var locale
     let entry: MessageNavEntry

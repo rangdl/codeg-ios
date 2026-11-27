@@ -20,6 +20,7 @@ import UIKit
 /// All state is this leaf's own (`@State` + `.task(id:)`); the transcript
 /// re-parses streaming text every ~50 ms and the task's id — source, theme and
 /// size — does not change across those passes, so nothing is drawn twice.
+@MainActor
 struct MermaidBlock: View {
     let source: String
     let ready: Bool

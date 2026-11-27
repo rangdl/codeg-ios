@@ -523,7 +523,7 @@ final class ComposerSuggestionModel: ObservableObject {
         // through its candidates, Tab and Return confirm, Escape cancels (web
         // `isImeCompositionKey`). Taking one here drops the marked text.
         guard let panel, !composing else { return .ignored }
-        if key == .escape {
+        if key.character == KeyEquivalent.escape.character {
             dismiss()
             return .handled
         }

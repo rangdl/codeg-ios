@@ -43,6 +43,7 @@ extension EnvironmentValues {
 /// row, a send path and a live ACP connection, and a grok sub-agent has none of
 /// those. It renders the parsed turns through the same timeline primitives the
 /// main transcript uses for each node, so the two read alike.
+@MainActor
 struct SubAgentSessionSheet: View {
     /// Where the child's transcript is read from.
     enum Source: Equatable {

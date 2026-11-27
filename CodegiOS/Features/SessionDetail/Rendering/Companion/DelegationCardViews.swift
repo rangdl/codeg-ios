@@ -144,6 +144,7 @@ struct DelegationRailGlyph: View {
 /// stamp on the call, then the newest check on its task (``DelegationCard``).
 /// With nothing to draw it by it falls back to the plain tool card — and a
 /// refused resume to the card that states the refusal.
+@MainActor
 struct DelegationTaskCard: View {
     let vm: ToolCallVM
     var later: DelegationTaskRow?

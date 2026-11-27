@@ -393,11 +393,21 @@ final class TerminalIODelegate: NSObject, TerminalViewDelegate {
 
     func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) {
         let text = String(decoding: data, as: UTF8.self)
+        #if compiler(>=6.0)
         MainActor.assumeIsolated { session?.handleInput(text) }
+        #else
+        DispatchQueue.main.async { [weak session] in session?.handleInput(text) }
+        #endif
     }
 
     func sizeChanged(source: SwiftTerm.TerminalView, newCols: Int, newRows: Int) {
+        #if compiler(>=6.0)
         MainActor.assumeIsolated { session?.handleResize(cols: newCols, rows: newRows) }
+        #else
+        DispatchQueue.main.async { [weak session] in
+            session?.handleResize(cols: newCols, rows: newRows)
+        }
+        #endif
     }
 
     func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) {}

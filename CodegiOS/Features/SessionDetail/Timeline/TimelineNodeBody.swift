@@ -224,6 +224,7 @@ private struct LiveReasoningNode: View {
 /// a "scroll to question" jump, then the reply time and faint model / token /
 /// duration stats. The copy button is omitted only when the turn has no prose to
 /// copy; the jump only when there's a known prompting user message.
+@MainActor
 private struct TurnFooter: View {
     @Environment(\.locale) private var locale
     let turn: MessageTurn

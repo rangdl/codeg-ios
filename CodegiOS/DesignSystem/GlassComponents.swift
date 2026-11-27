@@ -6,6 +6,11 @@ import SwiftUI
 extension View {
     @ViewBuilder
     func codegGlassEffect<S: Shape>(tint: Color? = nil, in shape: S) -> some View {
+        // `glassEffect` only exists in the iOS 26 SDK, so `#available` alone is
+        // not enough: the branch still has to compile. Xcode 26 ships Swift 6.2;
+        // older toolchains (iOS 16/17 SDKs) fall straight through to the flat
+        // surface, which is the same thing an iOS 16–25 device renders.
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             if let tint {
                 self.glassEffect(.regular.tint(tint), in: shape)
@@ -13,16 +18,24 @@ extension View {
                 self.glassEffect(.regular, in: shape)
             }
         } else {
-            self.background {
-                ZStack {
-                    shape.fill(Theme.bgElevated)
+            self.codegFlatGlassSurface(tint: tint, in: shape)
+        }
+        #else
+        self.codegFlatGlassSurface(tint: tint, in: shape)
+        #endif
+    }
 
-                    if let tint {
-                        shape.fill(tint)
-                    }
+    @ViewBuilder
+    private func codegFlatGlassSurface<S: Shape>(tint: Color?, in shape: S) -> some View {
+        self.background {
+            ZStack {
+                shape.fill(Theme.bgElevated)
+
+                if let tint {
+                    shape.fill(tint)
                 }
-                .allowsHitTesting(false)
             }
+            .allowsHitTesting(false)
         }
     }
 
@@ -51,6 +64,10 @@ extension View {
     /// box matches what it draws and the row stays one line tall.
     @ViewBuilder
     func codegGlassButtonStyle(prominent: Bool = false, tint: Color? = nil) -> some View {
+        // Same SDK constraint as `codegGlassEffect`: `.glass` / `.glassProminent`
+        // are iOS 26 SDK symbols and cannot be referenced from an older toolchain
+        // even inside `if #available`.
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             if let tint {
                 if prominent { self.buttonStyle(.glassProminent).tint(tint) }
@@ -63,6 +80,9 @@ extension View {
         } else {
             self.buttonStyle(CodegCompactCircleButtonStyle(prominent: prominent, tint: tint))
         }
+        #else
+        self.buttonStyle(CodegCompactCircleButtonStyle(prominent: prominent, tint: tint))
+        #endif
     }
 }
 
