@@ -598,6 +598,15 @@ struct ComposeBar: View {
 /// other state change, one keystroke late.
 private struct ComposerSuggestionPanelHost: View {
     @ObservedObject var model: ComposerSuggestionModel
+    /// Also observe the shared catalog: `panel` reads the catalog's `commands` /
+    /// `skills` / `agents`, and that is a *different* `ObservableObject` — this
+    /// model's own `objectWillChange` says nothing when a background command
+    /// fetch, a disk skills scan or the agent list lands there. Upstream
+    /// (`@Observable`) tracked those cross-object reads automatically; observing
+    /// the catalog here restores it, so a `/`·`@` list fills in as its data
+    /// arrives instead of waiting for the next keystroke. See
+    /// `docs/ios16-regression.md` #17.
+    @ObservedObject private var catalog = ComposerCatalog.shared
     let onPick: (ComposerSuggestionRow) -> Void
 
     var body: some View {

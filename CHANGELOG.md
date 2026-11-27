@@ -22,6 +22,10 @@ the text as the git tag message and the GitHub Release notes.
   view-update pass; the prepare now runs from the button's action instead, and
   the branch picker only republishes the current branch when it actually
   changes.
+- Composer: the `/`, `$` and `@` panels now update immediately — arrow-key
+  highlight movement and `@` tab switches repaint at once, and the command /
+  skills / agent / file lists fill in as their background fetches land, without
+  needing another keystroke.
 
 ## [1.1.0] - 2026-11-15
 

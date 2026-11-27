@@ -142,10 +142,20 @@ final class ComposerSuggestionModel: ObservableObject {
 
     // MARK: Trigger state
 
+    /// Published, like every other bit of state `panel` reads. Upstream this
+    /// class was `@Observable`, which tracks each property a body actually reads
+    /// — so moving the highlight (↑/↓), switching a tab, or a background fetch
+    /// landing all redrew the panel on their own. Downgraded to
+    /// `ObservableObject`, only `@Published` writes notify, and the panel is a
+    /// *computed* property: anything it reads that is a plain `var` changes
+    /// without telling the view. These were exactly that, so the panel went
+    /// stale — up/down kept the old highlight, a tab tap did nothing, and a
+    /// `/`·`@` list only appeared once some unrelated state moved. Publishing
+    /// them restores the upstream tracking. See `docs/ios16-regression.md`.
     @Published private(set) var trigger: ComposerTrigger?
-    private var highlightedIndex = 0
+    @Published private var highlightedIndex = 0
     /// The tab the user picked, or nil to follow the first non-empty one.
-    private var pinnedTab: MentionTab?
+    @Published private var pinnedTab: MentionTab?
     private var lastText = ""
     private var lastCaret: Int?
     /// Closed (Escape, or a pick) on this exact text: stays closed until the
@@ -160,14 +170,18 @@ final class ComposerSuggestionModel: ObservableObject {
     // MARK: Commands / skills / agents
 
     /// Fetches in flight per catalog key — the `/` panel's loading row.
-    private var commandFetches: [String: Int] = [:]
+    /// `@Published`: the loading row and the switch to real rows are driven by
+    /// this count, so it must repaint the panel when it changes (see the note on
+    /// `highlightedIndex`).
+    @Published private var commandFetches: [String: Int] = [:]
     /// Keys this screen already asked about, per mode (`true` = probe allowed),
     /// so a `/` that found nothing does not ask again on every keystroke.
     private var commandsAsked: [Bool: Set<String>] = [:]
     private var skillsScanned: Set<String> = []
     /// Observed: the agents tab shows "Searching…" while it is set and no list
-    /// has arrived, and must stop when a failed request clears it.
-    private var agentsRequested = false
+    /// has arrived, and must stop when a failed request clears it. `@Published`
+    /// so setting/clearing it repaints that row (see `highlightedIndex`).
+    @Published private var agentsRequested = false
 
     // MARK: File search
 
@@ -179,7 +193,10 @@ final class ComposerSuggestionModel: ObservableObject {
         let entries: [WorkspaceFileEntry]
     }
 
-    private var fileResult: FileResult?
+    /// The file-search answer for the current query. `@Published`: the `@` panel
+    /// is a computed property that reads it, and the rows must appear when the
+    /// search lands (see the note on `highlightedIndex`).
+    @Published private var fileResult: FileResult?
     /// One consumer per screen; the generation strictly increases on it.
     private let consumerID = UUID().uuidString
     private var fileGeneration: UInt64 = 0
@@ -504,11 +521,9 @@ final class ComposerSuggestionModel: ObservableObject {
 
     /// Switch the `@` panel's tab (and keep it, whatever the query matches).
     func selectTab(_ tab: MentionTab) {
-        // `pinnedTab` is plain storage, not `@Published`, and `panel` is a computed
-        // property — without announcing the change the panel would not redraw until
-        // some unrelated `@Published` (the trigger) moved, so a tab tap only took
-        // effect on the next keystroke.
-        objectWillChange.send()
+        // `pinnedTab` and `highlightedIndex` are `@Published`, so writing them
+        // already notifies; the panel (a computed property reading both) repaints
+        // on its own. No manual `objectWillChange.send()` needed.
         pinnedTab = tab
         highlightedIndex = 0
     }
