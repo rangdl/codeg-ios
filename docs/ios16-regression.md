@@ -120,6 +120,52 @@ scene-update watchdog 杀掉）几乎都是同一个根因，只是每次出现�
 - 别假设"倒置把顶部 safe area 翻到了底部"：`.ignoresSafeArea(.container, edges: .top)` 之后
   `safeAreaInsets.top` 实测是 `0`，`adjustedContentInset` 与 `contentInset` 相等。
 
+## 2026-11 兼容回归补充（v1.1 真机，iOS 16.1.2）
+
+16. **设置页「个性化 / 系统」点击卡死：视图型 `NavigationLink` 与值型导航混用。**
+    同一个 `NavigationStack` 里，列表行用 `NavigationLink { destination }`（视图型），
+    别处又用 `NavigationLink(value:)` + `navigationDestination`，iOS 16 上点击即卡死。
+    修法：所有设置行统一改为值型 `NavigationLink(value: SettingsLeaf.xxx)`，由父级
+    `navigationDestination(for: SettingsLeaf.self)` 统一分发（见 `SettingsView` / `SettingsLeaf`）。
+    与第 12 条同源：**同一栈里不要混用视图型链接与值型 destination**。
+
+17. **会话列表 / 对话页进入卡死：`fullScreenCover` 内重复注册 `navigationDestination`。**
+    卡片全屏页内部的 `NavigationStack` 又对同一 `Route` 注册了一次
+    `navigationDestination(for: Route.self)`，与外层点击路径叠加，iOS 16 上主线程
+    Severe Hang（bug_type 509）。修法：cover 内去掉重复的 destination、`onChange(of: path.count)`
+    与 `interactiveDismissDisabled`，行点击直接回调外层 `onOpen(id)`，push 交给外层唯一的栈。
+    这正是 AGENTS.md 里 v1.0.40 事故的同型问题：**同一 destination 类型在嵌套容器里只能注册一处**。
+
+18. **侧滑返回把键盘带到上一页；且 iOS 16 的 pop 手势取消不报 `.cancelled`。**
+    - `onDisappear` 太晚（转场完成后才触发），键盘已跟随进入上一页。
+    - 监听 `UINavigationController.interactivePopGestureRecognizer`，在 `.began` 立即收键盘，
+      可解决"带到上一页"。
+    - 真机日志证明：**iOS 16 侧滑取消（松手回弹）也发 `.ended`，从不发 `.cancelled`**
+      （一次 `.began`、大量 `.changed`、一次 `.ended`、零 `.cancelled`）。
+      所以不能用手势状态区分"成功返回"和"取消回弹"。
+    - 正确判定：`.ended` 后延迟 ~0.45s 检查探针视图 `window` 是否还在——还在=取消，补回键盘；
+      已不在=真的返回。**不要在拖拽中途用计时器**（手指还按着时会把键盘弹出来）。
+    - 实现见 `KeyboardDismiss.onInteractivePopGesture` + `ComposeBar`：记录手势前是否聚焦，
+      取消时恢复；`KeyboardDismiss.cancelPendingClose()` 作废排队的延迟 resign，
+      避免刚恢复又被收掉。
+
+19. **长会话的三个滚动问题。**
+    - *进不到底*：富内容（代码块/图片）首帧后仍会测量变高，单次 `scrollToBottom` 常停在半路。
+      首次进入持续钉底直到真正到底或用户接管；返回子页不重钉。
+    - *上滑不加载*：near-top 是边沿触发，原代码在"上一页还在加载"时也把 `wasNearTop` 锁成 true，
+      导致必须下滑再上滑。改为**只在真正发起加载时才锁定**，加载完成后的下一次上报自动重试。
+    - *加载后跳到新内容开头*：在顶部插入行会让 `contentOffset` 留在原像素。加载前记录
+      `contentSize`/`offset`，插入后按"上方新增高度"补偿偏移（`TranscriptScrollBox.applyPrependAnchor`）。
+    - *流式滚动卡顿*：两处 `codegOnScrollMetricsChange` 各自 KVO 监听、每像素派发；
+      `lastBottomEdge`/`wasNearTop` 写在 `@State` 上导致每次回调都重算整棵视图；流式每个 delta
+      都 bump `scrollTick`。修法：合并成一个滚动 reader；把这两项移入引用持有者（不触发刷新）；
+      `requestScrollToBottom` 合并到 50ms（与文本自身 coalesce 对齐）。
+
+20. **旧工具链（Xcode 15.2 / iPhoneOS 17.2 SDK）编译 iOS 26 代码。**
+    项目用到 iOS 26 的 Liquid Glass 等新 API，需在 `GlassComponents.swift` / `Theme.swift` 等处
+    用 `#available` 或编译期门控包裹；另有若干视图补 `@MainActor` 以满足旧 SDK 的隔离检查。
+    这些属于**为在旧 SDK 下编译**的改动，不影响 iOS 16 运行期行为。
+
 ## 相关
 
 - `logs/Codeg-2026-09-21-*.ips`：iOS 16.1.2 上的 4 份崩溃日志，是第 2 条的**唯一证据**，
