@@ -100,7 +100,22 @@ struct AgentOptionsButton: View {
         // the bare brand glyph is all that's needed — `AgentAvatar`'s tinted disc +
         // ring would sit *inside* that glass as a redundant second border. With
         // values beside it the system glass simply becomes a capsule.
-        Button { showSheet = true } label: {
+        // Prepare in the button's own action, NOT in `.onChange(of: showSheet)`.
+        // `prepare` synchronously writes several `@Published` on `options`
+        // (`agentType`, `errorNotice`, `phase`, …) and this view now observes
+        // `options` (`@ObservedObject` — see commit "视图以 @ObservedObject 持有模型").
+        // A `.onChange` callback runs *inside* SwiftUI's update pass, so writing a
+        // value the same view reads re-enters its body from within the update — the
+        // object-wide-invalidation hazard that spins the main thread until the
+        // scene-update watchdog kills the app (`bug_type 509`). Opening this sheet
+        // is on the "new session → branch" path, so it was the reported crash. A
+        // button action is a user-event callback, outside the update pass, so the
+        // writes land normally. `showSheet` is only ever set true here, so moving
+        // the prepare here is behaviourally identical.
+        Button {
+            options.prepare(agentType: agentType, workingDir: workingDir)
+            showSheet = true
+        } label: {
             HStack(spacing: 6) {
                 AgentIcon(agent: agentType)
                     .frame(width: 22, height: 22)
@@ -129,9 +144,6 @@ struct AgentOptionsButton: View {
             )
             .presentationDetents([.medium, .large])
             .codegPresentationBackground(Theme.bg)
-        }
-        .onChange(of: showSheet) { shown in
-            if shown { options.prepare(agentType: agentType, workingDir: workingDir) }
         }
         .task(id: SummaryTrigger(agentType: agentType, workingDir: workingDir, isBusy: isBusy)) {
             // The sheet runs its own (fuller) load; mid-turn the values are about

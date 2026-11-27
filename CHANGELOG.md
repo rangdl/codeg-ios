@@ -16,6 +16,13 @@ the text as the git tag message and the GitHub Release notes.
 
 ### Fixed
 
+- New session: opening the agent options sheet (and its branch picker) no
+  longer hangs/crashes on iOS 16. The options button observes its model and was
+  still preparing it from `.onChange`, which writes published state inside the
+  view-update pass; the prepare now runs from the button's action instead, and
+  the branch picker only republishes the current branch when it actually
+  changes.
+
 ## [1.1.0] - 2026-11-15
 
 ### Added

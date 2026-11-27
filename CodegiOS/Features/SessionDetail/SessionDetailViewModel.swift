@@ -1349,7 +1349,18 @@ final class SessionDetailViewModel: ObservableObject {
         guard let path = folder?.path else { return nil }
         do {
             let list = try await client.gitListAllBranches(path: path)
-            if let cur = try? await client.gitCurrentBranch(path: path), !cur.isEmpty {
+            // Only publish when it actually changed. `BranchPickerView` calls this
+            // from its `.task` on every appearance; an unconditional write of an
+            // unchanged branch would still fire `objectWillChange` (it's object-
+            // wide, unlike iOS 17 `@Observable`), re-rendering the whole detail
+            // screen — whose toolbar hosts this options sheet and the pushed
+            // picker — so the picker's `.task` could re-run and write again. On
+            // iOS 16 that self-feeding loop keeps the main thread busy until the
+            // scene-update watchdog kills the app (`bug_type 509`). See
+            // `docs/ios16-regression.md` — "视图更新期间不要写状态" (rule 6:
+            // only write on a real change).
+            if let cur = try? await client.gitCurrentBranch(path: path),
+               !cur.isEmpty, cur != currentBranch {
                 currentBranch = cur
             }
             return list

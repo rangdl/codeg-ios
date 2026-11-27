@@ -34,6 +34,7 @@
 | 13 | 流式回复期间**上滑**看历史 | 滚动跟手、动量不被打断 | v1.0.20 前后引入：滚动回调**每次都重写 `contentInset`**（顶部 shortfall + 底部导航栏 buffer）。SwiftUI 每个 layout pass 都会 re-apply 自己的 inset，0.5pt 防抖永远打不平 → 流式每次 flush（50–140ms 协同窗口）都触发「SwiftUI 打掉 → 我们写回」循环，写入触发 KVO 再入，滚动动量被持续打断。**修复（v1.0.22-139）：inset 维护区块以它的真实输入（contentHeight/containerHeight/adjusted insets）为门控**——纯滚动（只变 offset）整块跳过。别把「每帧都对的值」写回：写本身就是打断。 |
 | 14 | 活动页**下拉刷新** | 动画结束后列表是最新数据 | 25s 后台轮询与下拉并发时，**更早发出（数据更旧）的轮询请求在下拉的请求之后返回并覆盖结果**——generation 防护只比较「谁开始得晚」，不比较「谁的数据新」，下拉视觉上"没生效"。**修复（v1.0.22-139）：新 refresh 开始时取消在飞的旧 fetch**（被取消的结果按既有 generation 逻辑丢弃），后开始的写赢 = 数据新的写赢。 |
 | 15 | 点会话 / 点带 alert·确认框的设置项 | 正常打开，不卡死 | 见下方「头号护栏：视图更新期间不要写状态」。**2026-11-21（v1.1 分支）**：从上游 v1.1.0 重新移植时这些守卫一条都没带过来，29 处可选桥接全是裸写法，`SessionRowActions.route` / `SessionListView.listSheet` 的 `case nil:` 也直接写 nil —— 点会话即卡死（watchdog `bug_type 509`）。已补 `Binding+Presenting.swift` 并全量收敛。 |
+| 16 | 新建任务 → 点右上角 agent avatar 打开选项 sheet → 进 Branch 页；以及普通会话点开选项 sheet | 秒开、不转圈、不卡死/闪退 | **2026-11-21（v1.1 分支）**：`bde8b21` 把 `AgentOptionsButton` 外层从 `let options` 改成 `@ObservedObject`（为 summary chip 读 `options.sessionSettings`），但它仍挂着 `.onChange(of: showSheet) { options.prepare(...) }` —— `prepare` 开头**同步写**多个 `@Published`（`agentType`/`phase`/…），而 `.onChange` 回调跑在 SwiftUI 的更新事务里，写「同一视图正在读的属性」→ body 在更新期重入 → 509。另 `loadBranches` 无条件写 `currentBranch`（`BranchPickerView.task` 每次 appear 都调）再次触发整页重建（对象级失效）。**修复**：`prepare` 移到按钮 action（事件回调，不在更新事务内）、`loadBranches` 只在值真正变化时写。别把 `prepare` 改回 `.onChange`，也别去掉 `loadBranches` 的 `cur != currentBranch` 守卫。 |
 
 ## 头号护栏：视图更新期间不要写状态
 
