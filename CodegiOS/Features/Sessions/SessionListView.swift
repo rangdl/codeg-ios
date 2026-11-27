@@ -522,7 +522,8 @@ struct SessionListView: View {
             conversations: conversations,
             folderName: { showFolder ? viewModel.folderNames[$0.folderId] : nil },
             rowTags: { viewModel.rowTags(for: $0) },
-            onExpand: { expandedSection = section }
+            onExpand: { expandedSection = section },
+            onOpenRow: { open(id: $0) }
         )
         .padding(.horizontal, Theme.Layout.screenHMargin)
     }

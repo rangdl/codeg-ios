@@ -3,13 +3,9 @@ import UIKit
 
 /// An App Store editorial-style card wrapping one session group (Pinned / a
 /// folder / Running / Last 24 Hours). It shows the group header plus a capped
-/// preview of its rows; the **whole card** is a single tap target that
-/// zoom-expands to a fullscreen list (``SessionSectionFullScreen``) via the
-/// host's `.fullScreenCover` + `.navigationTransition(.zoom)`.
-///
-/// Preview rows are display-only (`SessionRow` with no `onTap`) so the card owns
-/// the tap — matching the App Store pattern where you tap the card to open the
-/// collection, then tap a row inside it.
+/// preview of its rows. The **header + "Show all" footer** tap zoom-expands to
+/// the fullscreen list; **preview rows are directly tappable** and open the
+/// conversation in one tap (the v1.0 branch's behaviour).
 struct SessionSectionCard: View {
     let title: String
     var tint: Color = Theme.accent
@@ -23,42 +19,52 @@ struct SessionSectionCard: View {
     var previewLimit: Int = 5
     /// Whole-card tap → host presents the fullscreen list.
     let onExpand: () -> Void
+    /// Direct-open of a preview row (no drill-in): the host opens the
+    /// conversation exactly like a fullscreen-list row tap does.
+    var onOpenRow: ((Int) -> Void)? = nil
 
     private var hasMore: Bool { conversations.count > previewLimit }
 
     var body: some View {
-        Button(action: onExpand) {
-            GlassCard(cornerRadius: Theme.Radius.lg, padding: 0) {
-                VStack(alignment: .leading, spacing: 2) {
-                    header
+        VStack(alignment: .leading, spacing: 2) {
+            // Header and "Show all" carry the expand (zoom) gesture; a preview
+            // row opens its conversation in one tap — no drill-in first.
+            Button(action: onExpand) {
+                header
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+                    .padding(.bottom, 2)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            ForEach(conversations.prefix(previewLimit)) { conv in
+                SessionRow(
+                    conversation: conv,
+                    isSelected: false,
+                    folderName: folderName(conv),
+                    onTap: onOpenRow.map { open in { open(conv.id) } },
+                    rowTags: rowTags(conv)
+                )
+                .padding(.horizontal, 6)
+            }
+
+            if hasMore {
+                Button(action: onExpand) {
+                    showAllFooter
                         .padding(.horizontal, 14)
-                        .padding(.top, 12)
-                        .padding(.bottom, 2)
-
-                    ForEach(conversations.prefix(previewLimit)) { conv in
-                        // No `onTap` → renders as a non-interactive preview row.
-                        SessionRow(
-                            conversation: conv,
-                            isSelected: false,
-                            folderName: folderName(conv),
-                            rowTags: rowTags(conv)
-                        )
-                        .padding(.horizontal, 6)
-                    }
-
-                    if hasMore {
-                        showAllFooter
-                            .padding(.horizontal, 14)
-                            .padding(.top, 4)
-                    }
+                        .padding(.top, 4)
+                        .contentShape(Rectangle())
                 }
-                .padding(.bottom, 12)
+                .buttonStyle(.plain)
             }
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
+        .padding(.bottom, 12)
+        .background {
+            GlassCard(cornerRadius: Theme.Radius.lg, padding: 0) { Color.clear }
+        }
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("\(title), \(conversations.count) sessions")
-        .accessibilityHint("Opens the full list")
     }
 
     /// "N sessions total" eyebrow shown above the title — mirrors the fullscreen
@@ -150,8 +156,6 @@ struct SessionSectionFullScreen: View {
     /// from a row's menu.
     @State private var tagging: ConversationSummary?
     @State private var moving: ConversationSummary?
-    /// What this cover has pushed over its list.
-    @State private var path: [Route] = []
 
     /// "N sessions total" eyebrow shown above the big title.
     private var totalLabel: LocalizedStringKey {
@@ -160,7 +164,7 @@ struct SessionSectionFullScreen: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack {
             List {
                 header
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 14, trailing: 16))
@@ -172,7 +176,7 @@ struct SessionSectionFullScreen: View {
                         conversation: conv,
                         isSelected: false,
                         folderName: folderName(conv),
-                        onTap: { open(conv.id) },
+                        onTap: { onOpen(conv.id) },
                         onTogglePin: onTogglePin.map { toggle in { toggle(conv) } },
                         rowTags: rowTags(conv),
                         onEditTags: rowActions == nil ? nil : { tagging = conv },
@@ -200,40 +204,13 @@ struct SessionSectionFullScreen: View {
                     .accessibilityLabel("Close")
                 }
             }
-            .navigationDestination(for: Route.self) { route in
-                routeScreen?(route, push)
-            }
         }
-        // A pop here is leaving a pushed conversation, so close its keyboard at
-        // this layer — before the transition starts (see `AppModel.navPath(_:)`).
-        .onChange(of: path.count) { count in
-            guard count == 0 else { return }
-            KeyboardDismiss.close()
-        }
-        // What a pushed screen opens (a fork's original) stays on this stack
-        // too, rather than landing on the Chats stack hidden under the cover.
-        .transformEnvironment(\.openCodegConversation) { action in
-            guard routeScreen != nil else { return }
-            action = OpenConversationAction { push(.conversation($0)) }
-        }
-        // Pulling a pushed conversation down must not throw the cover — and
-        // the conversation with it — away; Back is the way out of it.
-        .interactiveDismissDisabled(!path.isEmpty)
         .transientNotice(notice, dismiss: onDismissNotice)
         .sessionRowSheets(rowActions, tagging: $tagging, moving: $moving)
     }
 
     private func open(_ id: Int) {
-        if routeScreen != nil {
-            push(.conversation(id))
-        } else {
-            onOpen(id)
-        }
-    }
-
-    private func push(_ route: Route) {
-        guard path.last != route else { return }
-        path.append(route)
+        onOpen(id)
     }
 
     /// Big left-aligned group title with a small total-count eyebrow above it —
