@@ -62,6 +62,10 @@ struct ComposeBar: View {
     /// first responder, so nothing can re-raise the keyboard mid-transition.
     /// Reset when the screen comes back.
     @State private var allowsFocus = true
+    /// Whether the field had focus when a swipe-back began, so an aborted
+    /// swipe (let go mid-drag, screen springs back) can hand the keyboard back
+    /// instead of leaving it gone.
+    @State private var focusBeforePop = false
     /// Bumped when the suggestion is taken, for its selection tick.
     @State private var suggestionHaptic = 0
     /// The field's caret as a UTF-16 offset, read for the inline triggers and
@@ -277,6 +281,34 @@ struct ComposeBar: View {
             focused = false
             KeyboardDismiss.close()
         }
+        // The swipe-back gesture starts the pop before `onDisappear` runs; drop
+        // focus there so the keyboard can't ride into the list behind it. If the
+        // swipe is let go mid-drag and springs back, the probe sees the pop did
+        // not happen and hands the keyboard back. No timer runs while a *held*
+        // swipe is unfinished, so the keyboard never pops up mid-drag.
+        .onInteractivePopGesture(
+            onBegin: {
+                focusBeforePop = focused
+                allowsFocus = false
+                focused = false
+                KeyboardDismiss.close()
+            },
+            onAbort: {
+                // The pop was aborted. Void `close()`'s deferred resigns first
+                // (they would drop the keyboard we're about to raise), then hand
+                // focus back. Retried once because the spring-back animation can
+                // refuse the first `becomeFirstResponder`.
+                KeyboardDismiss.cancelPendingClose()
+                allowsFocus = true
+                guard focusBeforePop else { return }
+                focused = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    guard focusBeforePop else { return }
+                    allowsFocus = true
+                    focused = true
+                }
+            }
+        )
         .onAppear { allowsFocus = true }
     }
 
