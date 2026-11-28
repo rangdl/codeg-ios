@@ -26,6 +26,9 @@ the text as the git tag message and the GitHub Release notes.
   highlight movement and `@` tab switches repaint at once, and the command /
   skills / agent / file lists fill in as their background fetches land, without
   needing another keystroke.
+- Sending in a session with a running background task no longer fails with
+  "Message too long": the live event stream now accepts large snapshots instead
+  of stopping at the WebSocket client's 1 MiB default.
 
 ## [1.1.0] - 2026-11-15
 

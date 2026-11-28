@@ -124,6 +124,19 @@ final class EventStream: @unchecked Sendable {
     /// the socket is gone, and we surface that as a `.closed` frame.
     private static let pingInterval: TimeInterval = 20
 
+    /// The largest single WebSocket message we will accept.
+    ///
+    /// `URLSessionWebSocketTask.maximumMessageSize` defaults to **1 MiB**, and
+    /// `receive` FAILS (surfaced as `kNWErrorDomainPOSIX 40 · "Message too long"`,
+    /// i.e. `EMSGSIZE`) once a message exceeds it. A session stream is not a
+    /// chat: right after `attach` the server answers with a `snapshot` / `replay`
+    /// that can carry a long transcript plus a running background task's every
+    /// step and tool output — routinely past 1 MiB, and unbounded in principle.
+    /// The failure landed on the send path (the `openStream` attach handshake
+    /// never completed), so a user in a busy session saw "Network error: …
+    /// Message too long" when sending. Raised well past any realistic snapshot.
+    static let maxIncomingMessageSize = 64 * 1024 * 1024   // 64 MiB
+
     /// Whether legacy global `{channel,payload}` frames are decoded and yielded.
     /// Off for session streams: the firehose carries unrelated app events, and
     /// decoding every payload on every conversation socket is wasted work.
@@ -143,6 +156,10 @@ final class EventStream: @unchecked Sendable {
     func start() {
         let protocols = ["codeg-events", "codeg-token.\(EventStream.base64URLNoPad(token))"]
         let newTask = session.webSocketTask(with: url, protocols: protocols)
+        // Raise the receive buffer past the 1 MiB default, or a big snapshot /
+        // replay (a long transcript, a busy background task) makes `receive`
+        // fail with "Message too long" — see `maxIncomingMessageSize`.
+        newTask.maximumMessageSize = EventStream.maxIncomingMessageSize
         lock.lock(); task = newTask; lock.unlock()
         newTask.resume()
         receiveLoop()
