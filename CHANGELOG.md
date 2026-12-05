@@ -16,6 +16,39 @@ the text as the git tag message and the GitHub Release notes.
 
 ### Fixed
 
+## [1.1.1] - 2026-12-05
+
+### Added
+
+- **iOS 16 port of upstream v1.1.0** — the whole of codeg-ios 1.1.0 on a
+  deployment target of iOS 16.0, so it installs on iOS 16.1.2 devices via
+  TrollStore. Upstream targets iOS 26; the port keeps every feature and
+  replaces the iOS 17+/26-only pieces: `@Observable` → `ObservableObject`,
+  Liquid Glass → the `codegGlass*` helpers, and the newer interaction APIs
+  (`onChange` single-parameter form, `onGeometryChange`, `sensoryFeedback`,
+  `navigationDestination(item:)`, `Tab(value:)`, `MagnifyGesture`) behind
+  `#available` shims in `DesignSystem/Compat.swift`.
+- **Office document preview** — `.docx`, `.xlsx` and `.pptx` files in a
+  folder open in QuickLook instead of showing as unknown binaries.
+- **Agent install log stream** — installing or updating an agent shows the
+  server's live output instead of a spinner.
+- **Reference picker** — the composer's `+` menu inserts references (files,
+  symbols, and the other four groups) with per-tab counts.
+- **Automations and Token Usage settings** — both pages from the v1.0 line
+  are back.
+
+### Changed
+
+- **Multiple `.sheet`s in one view collapsed to a single `enum` route.**
+  Upstream puts 2–5 `.sheet`s on one view in six places; iOS 16 honours only
+  the last, so the rest silently do nothing. Every such view now has one
+  `enum`-driven sheet. This is the same failure as the v1.0.40 incident, and
+  the views are listed in `docs/ios16-v1.1-port.md`.
+- Long transcripts scroll smoothly again: the scroll listeners are merged,
+  the anchor is compensated, and streaming repaints are throttled to 50 ms.
+
+### Fixed
+
 - New session: opening the agent options sheet (and its branch picker) no
   longer hangs/crashes on iOS 16. The options button observes its model and was
   still preparing it from `.onChange`, which writes published state inside the
@@ -29,6 +62,10 @@ the text as the git tag message and the GitHub Release notes.
 - Sending in a session with a running background task no longer fails with
   "Message too long": the live event stream now accepts large snapshots instead
   of stopping at the WebSocket client's 1 MiB default.
+- Swiping back from a conversation dismisses the keyboard, and restores it if
+  the swipe is cancelled (iOS 16 has no `.cancelled` phase).
+- Settings navigation no longer freezes on iOS 16: the pages push by value
+  instead of by view.
 
 ## [1.1.0] - 2026-11-15
 
