@@ -13,7 +13,7 @@ struct SystemAgentVersionSection: View {
     let status: SystemAgentStatus
     let isInstalling: Bool
 
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
     @Environment(\.openURL) private var openURL
 
     private var divider: some View { Divider().overlay(Theme.hairline) }
@@ -118,7 +118,7 @@ struct SystemAgentVersionSection: View {
                         .textSelection(.enabled)
                 }
                 .frame(maxHeight: 140)
-                .defaultScrollAnchor(.bottom)
+                .codegScrollToBottomOnAppear()
                 .padding(8)
                 .background(Theme.bgElevated, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
             }

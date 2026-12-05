@@ -44,7 +44,7 @@ final class AgentsSettingsModel: ObservableObject {
     /// not stream one — the install still runs.
     @Published private(set) var installLogs: [AgentType: [String]] = [:]
     /// The monitor for the current install; one at a time (installs are serialized).
-    @Published private var installMonitor: AgentInstallMonitor?
+    private var installMonitor: AgentInstallMonitor?
 
     /// System-agent upgrades through the vendor's own updater, by agent: the
     /// streamed log and, once answered, how it ended. Kept here, not in the
@@ -829,6 +829,25 @@ final class AgentsSettingsModel: ObservableObject {
             return .write(PanelWrite(env: env, binding: ProviderBindingArgs(
                 providerId: id, protocol: wire, model: (model?.isEmpty ?? true) ? nil : model)))
         }
+    }
+
+    /// Subscribe to the server's install log channel for one task. Best-effort:
+    /// a server that streams nothing must not block or fail the install.
+    private func startInstallMonitor(_ agentType: AgentType, taskId: String) {
+        stopInstallMonitor()
+        installLogs[agentType] = []
+        guard let client else { return }
+        let monitor = AgentInstallMonitor(taskId: taskId) { [weak self] lines in
+            guard let self else { return }
+            self.installLogs[agentType] = lines
+        }
+        installMonitor = monitor
+        Task { await monitor.start(baseURL: client.baseURL, token: client.token) }
+    }
+
+    private func stopInstallMonitor() {
+        installMonitor?.stop()
+        installMonitor = nil
     }
 
     /// Install the `uv` runtime (the `install_uv` preflight fix for uvx agents).

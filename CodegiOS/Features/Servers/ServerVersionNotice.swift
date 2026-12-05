@@ -111,9 +111,9 @@ extension View {
 
 private struct ServerIdentityChangeCloser: ViewModifier {
     let close: () -> Void
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
 
     func body(content: Content) -> some View {
-        content.onChange(of: capabilities?.identityEpoch) { _ in close() }
+        content.onChange(of: capabilities.identityEpoch) { _ in close() }
     }
 }

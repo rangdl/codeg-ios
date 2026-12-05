@@ -200,16 +200,16 @@ struct AskConversationsSection: View {
     let conversationID: Int
     /// Close the sheet and open a conversation.
     let open: (Int) -> Void
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
     @State private var rows: [ConversationSummary]?
     @State private var failure: String?
 
     private var loadKey: String {
-        "\(capabilities?.identityEpoch ?? -1)|\(client.baseURL.absoluteString)|\(conversationID)"
+        "\(capabilities.identityEpoch)|\(client.baseURL.absoluteString)|\(conversationID)"
     }
 
     var body: some View {
-        if capabilities?.shows(.askConversations) == true {
+        if capabilities.shows(.askConversations) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("Ask conversations")

@@ -13,7 +13,7 @@ struct ServerVersionModel {
         case unavailable
     }
 
-    let capabilities: ServerCapabilities?
+    @ObservedObject var capabilities: ServerCapabilities?
 
     var state: State {
         guard let capabilities else { return .unavailable }
@@ -29,7 +29,7 @@ struct ServerVersionModel {
 /// description plus a labelled list of versions: the app's own (from the bundle)
 /// and the connected server's (fetched via `health`).
 struct AboutView: View {
-    @ObservedObject var versionModel: ServerVersionModel
+    let versionModel: ServerVersionModel
     let serverName: String?
 
     private var appVersion: String {

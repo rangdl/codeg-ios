@@ -22,8 +22,8 @@ struct SessionDetailView: View {
 
     @StateObject private var model: SessionDetailViewModel
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var taskCapabilities: ServerCapabilities?
-    @EnvironmentObject private var taskStore: WorkTaskStore?
+    @EnvironmentObject private var taskCapabilities: ServerCapabilities
+    @EnvironmentObject private var taskStore: WorkTaskStore
     @State private var showRename = false
     @State private var renameText = ""
     /// One presentation slot for the screen's five sheets.
@@ -732,7 +732,7 @@ private struct NewSessionHeaderCard: View {
 /// just after the agent avatar once the conversation is server-linked.
 private struct SessionActionsMenu: View {
     @ObservedObject var model: SessionDetailViewModel
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
     let onRename: () -> Void
     let onShowDetails: () -> Void
     let onDelete: () -> Void
@@ -791,7 +791,7 @@ private struct SessionActionsMenu: View {
                 .disabled(!model.canMoveNow)
             }
             // An ask conversation; closed in place by the server's 501.
-            if model.canConvertAsk, capabilities?.shows(.askConversations) == true {
+            if model.canConvertAsk, capabilities.shows(.askConversations) {
                 Button(action: onConvertAsk) {
                     Label("Convert to normal conversation", systemImage: "arrow.up.right.square")
                 }

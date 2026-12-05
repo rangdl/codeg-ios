@@ -69,7 +69,7 @@ struct TaskFromMessageChrome: ViewModifier {
     /// Held for the screen's life; nil where the host has no board (no
     /// capabilities or rows in its environment) — fixed per host, so the
     /// content's identity never flips.
-    @StateObject private var writes: TaskWrites?
+    @State private var writes: TaskWrites?
 
     init(capabilities: ServerCapabilities?, store: WorkTaskStore?, folderID: @escaping () -> Int?) {
         self.capabilities = capabilities

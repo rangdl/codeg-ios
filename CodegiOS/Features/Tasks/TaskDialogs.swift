@@ -10,7 +10,7 @@ extension View {
 }
 
 private struct TaskWriteSheets: ViewModifier {
-    let writes: TaskWrites
+    @ObservedObject var writes: TaskWrites
     let folders: [FolderDetail]
     @EnvironmentObject private var capabilities
 
@@ -87,7 +87,7 @@ private struct TaskWriteSheets: ViewModifier {
 
 /// Every board confirmation, each asking about the row as shown.
 private struct TaskDialogSheet: View {
-    let writes: TaskWrites
+    @ObservedObject var writes: TaskWrites
     let dialog: TaskDialog
     @EnvironmentObject private var capabilities
 
@@ -217,7 +217,7 @@ private struct TaskDialogSheet: View {
 
 /// The planned start: a date and time, quick picks, or none.
 private struct TaskScheduleFields: View {
-    let writes: TaskWrites
+    @ObservedObject var writes: TaskWrites
     let dialog: TaskDialog
 
     var body: some View {

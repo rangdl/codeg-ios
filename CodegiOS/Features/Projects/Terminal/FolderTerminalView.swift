@@ -141,7 +141,7 @@ struct FolderTerminalView: View {
 /// terminal view into it — preserving scrollback and the running PTY. The
 /// emulator's own `layoutSubviews` recomputes cols/rows (no fit addon needed).
 struct TerminalSurface: UIViewRepresentable {
-    let session: TerminalSession
+    @ObservedObject var session: TerminalSession
     let dark: Bool
 
     func makeUIView(context: Context) -> UIView {

@@ -68,7 +68,7 @@ struct AgentOptionsButton: View {
     var branch: SessionBranchConfig? = nil
 
     @State private var showSheet = false
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
     @Environment(\.locale) private var locale
     @Environment(\.horizontalSizeClass) private var sizeClass
 

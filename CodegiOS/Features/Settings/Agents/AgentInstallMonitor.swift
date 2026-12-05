@@ -4,7 +4,7 @@ import SwiftUI
 /// for one install task and forwards its log lines to the settings model.
 ///
 /// The normal session `EventStream` ignores legacy channel frames; this monitor
-/// asks for them explicitly (`captureAppEvents: true`), so unrelated folder /
+/// asks for them explicitly (`deliversChannels: true`), so unrelated folder /
 /// conversation broadcasts stay out of every conversation socket.
 @MainActor
 final class AgentInstallMonitor {
@@ -27,7 +27,7 @@ final class AgentInstallMonitor {
     /// first install lines aren't dropped. Proceeds on timeout: a missing log
     /// stream must never block the install itself.
     func start(baseURL: URL, token: String) async {
-        let stream = EventStream(baseURL: baseURL, token: token, captureAppEvents: true)
+        let stream = EventStream(baseURL: baseURL, token: token, deliversChannels: true)
         self.stream = stream
         stream.start()
         consumer = Task { [weak self] in
@@ -37,7 +37,7 @@ final class AgentInstallMonitor {
                 switch frame {
                 case .ready:
                     self.isReady = true
-                case .appEvent(let channel, let payload):
+                case .channel(let channel, let payload):
                     guard channel == "app://agent-install" else { continue }
                     self.ingest(payload)
                 case .closed:

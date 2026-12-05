@@ -353,7 +353,7 @@ struct ClaudeConfigSection: View {
 struct CodexConfigSection: View {
     @Binding var draft: AgentDraft
     let providers: [ModelProviderInfo]
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
 
     private func bind(_ kp: WritableKeyPath<AgentDraft, String>) -> Binding<String> {
         Binding(get: { draft[keyPath: kp] }, set: { draft[keyPath: kp] = $0; draft.reapply(.codex) })
@@ -405,7 +405,7 @@ struct CodexConfigSection: View {
             divider; Toggle("Enable Websocket", isOn: boolBind(\.codexSupportsWebsockets)).tint(Theme.accent).foregroundStyle(Theme.textPrimary).padding(.horizontal, 16).padding(.vertical, 11)
             divider; Toggle("Enable Skills", isOn: boolBind(\.codexSkills)).tint(Theme.accent).foregroundStyle(Theme.textPrimary).padding(.horizontal, 16).padding(.vertical, 11)
             divider; Toggle("Enable Fast", isOn: boolBind(\.codexServiceTierFast)).tint(Theme.accent).foregroundStyle(Theme.textPrimary).padding(.horizontal, 16).padding(.vertical, 11)
-            if capabilities?.state(.codexSuppressWarningSwitch) == .supported {
+            if capabilities.state(.codexSuppressWarningSwitch) == .supported {
                 divider; suppressWarningToggle
             }
         }

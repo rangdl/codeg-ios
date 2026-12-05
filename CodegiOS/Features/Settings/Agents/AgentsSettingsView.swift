@@ -9,8 +9,8 @@ struct AgentsSettingsView: View {
     @StateObject private var model: AgentsSettingsModel
     @State private var pushedAgentType: AgentType?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @EnvironmentObject private var capabilities: ServerCapabilities?
-    @EnvironmentObject private var events: ServerEventHub?
+    @EnvironmentObject private var capabilities: ServerCapabilities
+    @EnvironmentObject private var events: ServerEventHub
 
     init(client: CodegClient?) {
         self.client = client

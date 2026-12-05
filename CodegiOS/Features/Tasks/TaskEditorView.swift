@@ -346,7 +346,7 @@ extension DraftProblem {
 
 /// The saved templates; applying one brings its title and description only.
 private struct TaskTemplatePicker: View {
-    let writes: TaskWrites
+    @ObservedObject var writes: TaskWrites
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {

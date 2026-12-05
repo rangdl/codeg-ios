@@ -23,7 +23,7 @@ struct AntigravityConfigSection: View {
     /// The providers Antigravity can bind (by the formats they serve).
     let providers: [ModelProviderInfo]
 
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
     @Environment(\.openURL) private var openURL
 
     enum Source: Hashable { case google, provider }
@@ -40,7 +40,7 @@ struct AntigravityConfigSection: View {
     // changes under an untouched form).
     @State private var opened: AntigravityFormValues
     @State private var openedBinding: ProviderBindingArgs?
-    @StateObject private var ticket: ServerCapabilities.ReadingTicket?
+    @State private var ticket: ServerCapabilities.ReadingTicket?
 
     // The form.
     @State private var values: AntigravityFormValues
@@ -73,13 +73,13 @@ struct AntigravityConfigSection: View {
         _source = State(initialValue: agent.modelProviderId != nil ? .provider : .google)
         _providerId = State(initialValue: agent.modelProviderId)
         _protocolChoice = State(initialValue: agent.modelProviderProtocol)
-        _login = State(initialValue: AntigravityLoginModel(backend: client, capabilities: nil))
+        _login = StateObject(wrappedValue: AntigravityLoginModel(backend: client, capabilities: nil))
     }
 
     // MARK: Derived
 
     private var bindingShown: Bool {
-        (capabilities?.shows(.antigravityProviderBinding) ?? false)
+        (capabilities.shows(.antigravityProviderBinding) ?? false)
             && (!providers.isEmpty || agent.modelProviderId != nil)
     }
 
@@ -128,7 +128,7 @@ struct AntigravityConfigSection: View {
     }
 
     /// Writes wait for a confirmed version (a re-check in flight, or none yet).
-    private var writesReady: Bool { capabilities?.state(.antigravityPanel) == .supported }
+    private var writesReady: Bool { capabilities.state(.antigravityPanel) == .supported }
 
     private var saveBlocked: Bool {
         if saving || !writesReady || incomplete != nil { return true }
@@ -158,7 +158,7 @@ struct AntigravityConfigSection: View {
             if let banner { resultBanner(banner) }
         }
         .task {
-            if ticket == nil { ticket = capabilities?.ticket() }
+            if ticket == nil { ticket = capabilities.ticket() }
             login.capabilities = capabilities
         }
         .task(id: login.pending?.start.handle) {

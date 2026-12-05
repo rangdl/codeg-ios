@@ -40,7 +40,7 @@ struct AgentDetailView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
 
     init(model: AgentsSettingsModel, agentType: AgentType, client: CodegClient?) {
         self.model = model
@@ -673,7 +673,7 @@ struct AgentDetailView: View {
 /// Routes to the per-agent structured form. Any field a form doesn't surface is
 /// still reachable via the host's native-config editor (nothing is unreachable).
 struct AgentConfigSection: View {
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
     let agentType: AgentType
     @Binding var draft: AgentDraft
     let providers: [ModelProviderInfo]
@@ -703,7 +703,7 @@ struct AgentConfigSection: View {
         // Rebuilt for another server reading (identity or version), so its
         // state and pending sign-in never carry over.
         case .antigravity:
-            if capabilities?.shows(.antigravityPanel) == true {
+            if capabilities.shows(.antigravityPanel) {
                 AntigravityConfigSection(model: model, agent: agent, client: client, providers: providers)
                     .id(PanelReading(capabilities))
             } else {
@@ -733,8 +733,8 @@ private struct PanelReading: Hashable {
     let version: SemVer?
 
     @MainActor init(_ capabilities: ServerCapabilities?) {
-        epoch = capabilities?.identityEpoch ?? 0
-        version = capabilities?.version
+        epoch = capabilities.identityEpoch ?? 0
+        version = capabilities.version
     }
 }
 

@@ -14,7 +14,7 @@ struct TaskBoardView: View {
     @Environment(\.locale) private var locale
 
     init(store: WorkTaskStore, capabilities: ServerCapabilities, fixedFolderID: Int? = nil) {
-        _model = State(initialValue: TaskBoardModel(store: store, capabilities: capabilities, fixedFolderID: fixedFolderID))
+        _model = StateObject(wrappedValue: TaskBoardModel(store: store, capabilities: capabilities, fixedFolderID: fixedFolderID))
     }
 
     var body: some View {

@@ -48,7 +48,7 @@ struct SessionListView: View {
     /// Shared namespace pairing each card's `matchedTransitionSource` with the
     /// fullscreen's `.navigationTransition(.zoom)`.
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
     /// The conversation whose tags are being edited, or whose move is open,
     /// from a row's menu.
     @State private var tagging: ConversationSummary?

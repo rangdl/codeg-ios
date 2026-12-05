@@ -94,10 +94,6 @@ final class EventStream: @unchecked Sendable {
         /// A firehose frame other than `__ready__`, payload keys verbatim.
         case channel(name: String, payload: JSONValue)
         case closed(reason: String?)
-        /// A legacy global `{channel, payload}` event. Only delivered when the
-        /// stream was created with `captureAppEvents: true` (the agent-install
-        /// monitor); session streams ignore these frames.
-        case appEvent(channel: String, payload: AnyJSON)
     }
 
     let frames: AsyncStream<Frame>
@@ -131,6 +127,16 @@ final class EventStream: @unchecked Sendable {
     /// how a genuinely dead connection is detected: the pong handler errors when
     /// the socket is gone, and we surface that as a `.closed` frame.
     private static let pingInterval: TimeInterval = 20
+
+    /// The largest single WebSocket message we will accept.
+    ///
+    /// `URLSessionWebSocketTask.maximumMessageSize` defaults to **1 MiB**, and
+    /// `receive` FAILS (surfaced as `kNWErrorDomainPOSIX 40 · "Message too long"`)
+    /// once a message exceeds it. A session stream is not a chat: right after
+    /// `attach` the server answers with a `snapshot` / `replay` carrying a long
+    /// transcript plus a running background task's every step, routinely past
+    /// 1 MiB. Raised well past any realistic snapshot.
+    static let maxIncomingMessageSize = 64 * 1024 * 1024   // 64 MiB
 
     init(
         baseURL: URL,

@@ -14,7 +14,7 @@ struct McpSheetRoute: Identifiable {
 
     let id = UUID()
     let kind: Kind
-    let flow: McpFlow
+    @ObservedObject var flow: McpFlow
 }
 
 struct McpSheet: View {

@@ -18,7 +18,7 @@ struct TaskDiffState: Equatable {
 @MainActor
 final class TaskDetailModel: ObservableObject {
     let taskID: Int
-    let writes: TaskWrites
+    @ObservedObject var writes: TaskWrites
 
     /// The task as `work_task_get` has it (no list-only live fields).
     @Published private(set) var fetched: WorkTask?

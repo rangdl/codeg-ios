@@ -63,7 +63,7 @@ extension EnvironmentValues {
 struct TranscriptView<Header: View>: View {
     let turns: [MessageTurn]
     let pendingUserTurns: [MessageTurn]
-    let liveTurn: LiveTurn?
+    @ObservedObject var liveTurn: LiveTurn?
     /// When the live turn was rebuilt from a reattach snapshot, it is the
     /// authoritative complete in-flight reply; the persisted partial copy the
     /// agent is concurrently writing into `turns` is hidden so it isn't doubled.
@@ -77,11 +77,11 @@ struct TranscriptView<Header: View>: View {
     let agent: AgentType
     /// Which replies are folded (the activity timeline). Applied after the
     /// memoized build, so folding never rebuilds the persisted tier.
-    let replyFolds: ReplyFoldStore
+    @ObservedObject var replyFolds: ReplyFoldStore
     /// What the reader opened or closed in the rows, kept across the list
     /// recycling them. Read by the rows as they draw — never by the build, so
     /// it is no part of the memo's key.
-    let disclosures: DisclosureStore
+    @ObservedObject var disclosures: DisclosureStore
     /// A cheap, monotonic version of the view model's `turns`, bumped on every
     /// mutation. The persisted node tier is memoized on it (plus the window /
     /// pending / suppression signals), so a streamed token — which re-runs this

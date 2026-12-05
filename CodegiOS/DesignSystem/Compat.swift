@@ -160,3 +160,17 @@ extension View {
         }
     }
 }
+
+extension View {
+    /// `defaultScrollAnchor(.bottom)` is iOS 17+. Below that, a `ScrollViewReader`
+    /// would be needed at each call site; the only use here is a short, growing
+    /// log, so on iOS 16 the content simply starts at the top.
+    @ViewBuilder
+    func codegScrollToBottomOnAppear() -> some View {
+        if #available(iOS 17.0, *) {
+            self.defaultScrollAnchor(.bottom)
+        } else {
+            self
+        }
+    }
+}

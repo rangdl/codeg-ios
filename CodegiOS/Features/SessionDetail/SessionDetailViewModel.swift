@@ -41,11 +41,11 @@ final class SessionDetailViewModel: ObservableObject {
     /// Drives the agent-options sheet (mode + config selectors). Shares this
     /// model's chat connection so applying an option targets the same agent the
     /// next send will reuse.
-    let agentOptions: AgentOptionsModel
+    @ObservedObject var agentOptions: AgentOptionsModel
 
     /// Backs the compose "+" menu's insert pickers (quick messages / experts /
     /// slash commands). Pure-text inserts — no live connection required.
-    let insertModel: ComposeInsertModel
+    @ObservedObject var insertModel: ComposeInsertModel
     /// Backs the "+" menu's References picker (files / agents / assistants /
     /// sessions / commits). Its loaders are wired to this conversation's client
     /// and folder in `wireReferenceLoaders()`.
@@ -64,7 +64,7 @@ final class SessionDetailViewModel: ObservableObject {
     let disclosures = DisclosureStore()
     /// The composer's inline `/`·`$` menu and `@` panel, and the mention
     /// tokens the draft holds (encoded into links on every send).
-    let composer: ComposerSuggestionModel
+    @ObservedObject var composer: ComposerSuggestionModel
 
     // MARK: - Observable state
 

@@ -10,7 +10,7 @@ struct ModelProvidersSettingsView: View {
     @State private var editorRoute: EditorRoute?
     @State private var pendingDelete: ModelProviderInfo?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
 
     enum EditorRoute: Identifiable {
         /// A new provider, in the shape decided when the sheet was presented —
@@ -75,7 +75,7 @@ struct ModelProvidersSettingsView: View {
         }
         // Another server, or this one at another version: the list read
         // before belongs to what was there then — read it again.
-        .onChange(of: capabilities?.ticket()) { _ in
+        .onChange(of: capabilities.ticket()) { _ in
             Task { await model.load() }
         }
     }

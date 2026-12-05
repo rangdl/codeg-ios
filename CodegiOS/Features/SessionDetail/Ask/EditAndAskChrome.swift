@@ -11,10 +11,10 @@ import SwiftUI
 /// - Both sheets close when the selected server's identity changes; the
 ///   editor also when the screen's conversation does.
 struct EditAndAskChrome: ViewModifier {
-    let model: SessionDetailViewModel
+    @ObservedObject var model: SessionDetailViewModel
     /// Opens a new draft session (an ask's); nil where the host can't navigate.
     let onOpenSession: ((NewSessionRequest) -> Void)?
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
     @Environment(\.openCodegConversation) private var openConversation
     /// The editor is up (its draft lives in the view model, so closing and
     /// reopening the sheet finds it as it was).
@@ -35,7 +35,7 @@ struct EditAndAskChrome: ViewModifier {
     }
 
     private var askAction: TranscriptAskAction? {
-        guard onOpenSession != nil, capabilities?.shows(.askConversations) == true, model.canAskFromHere
+        guard onOpenSession != nil, capabilities.shows(.askConversations), model.canAskFromHere
         else { return nil }
         return TranscriptAskAction { text in
             asking = AskSelectionTarget(text: text, conversationID: model.conversationID)
@@ -67,14 +67,14 @@ struct EditAndAskChrome: ViewModifier {
                         // The screen may have moved on while the sheet was up.
                         guard target.conversationID == model.conversationID,
                               let draft = model.askDraft(about: passage) else { return }
-                        pickedAsk = (draft, capabilities?.identityEpoch)
+                        pickedAsk = (draft, capabilities.identityEpoch)
                     }
                 }
             }
             .closesOnServerIdentityChange($editorShown)
             .closesOnServerIdentityChange($asking)
             .onAppear { model.capabilities = capabilities }
-            .onChange(of: capabilities?.identityEpoch) { _ in model.capabilities = capabilities }
+            .onChange(of: capabilities.identityEpoch) { _ in model.capabilities = capabilities }
     }
 
     /// Up while asked for AND there is a draft: an edit the server admitted
@@ -122,7 +122,7 @@ struct EditAndAskChrome: ViewModifier {
     private func openPickedAsk() {
         guard let picked = pickedAsk else { return }
         pickedAsk = nil
-        guard picked.epoch == capabilities?.identityEpoch,
+        guard picked.epoch == capabilities.identityEpoch,
               picked.draft.parentConversationID == model.conversationID else { return }
         onOpenSession?(NewSessionRequest(ask: picked.draft))
     }

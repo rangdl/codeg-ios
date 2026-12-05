@@ -82,7 +82,7 @@ enum SettingsLeaf: String, Hashable, CaseIterable, Identifiable {
     func destination(
         store: ServerStore,
         selectedServerID: ServerProfile.ID?,
-        versionModel: ServerVersionModel? = nil
+        capabilities: ServerCapabilities? = nil
     ) -> some View {
         let server = store.servers.first { $0.id == selectedServerID }
         let client = server.flatMap { store.client(for: $0) }
@@ -116,7 +116,7 @@ enum SettingsLeaf: String, Hashable, CaseIterable, Identifiable {
         case .language:
             LanguageSettingsView()
         case .about:
-            AboutView(versionModel: versionModel ?? ServerVersionModel(), serverName: server?.name)
+            AboutView(versionModel: ServerVersionModel(capabilities: capabilities), serverName: server?.name)
         }
     }
 }

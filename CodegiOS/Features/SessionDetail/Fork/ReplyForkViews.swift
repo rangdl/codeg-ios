@@ -105,7 +105,7 @@ struct ForkReplyButton: View {
 /// opposite of what the word suggests: THIS conversation is the one cut back
 /// and renamed, and the untouched original is the new row.
 struct ReplyForkChrome: ViewModifier {
-    let model: SessionDetailViewModel
+    @ObservedObject var model: SessionDetailViewModel
     @State private var candidate: ReplyForkPoint?
 
     func body(content: Content) -> some View {

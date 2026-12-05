@@ -9,8 +9,8 @@ struct McpSettingsView: View {
     @State private var model: McpSettingsModel
     @State private var sheet: McpSheetRoute?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @EnvironmentObject private var events: ServerEventHub?
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var events: ServerEventHub
+    @EnvironmentObject private var capabilities: ServerCapabilities
 
     init(client: CodegClient?) {
         _model = StateObject(wrappedValue: McpSettingsModel(client: client))
@@ -48,7 +48,7 @@ struct McpSettingsView: View {
             model.capabilities = capabilities
             await model.load()
         }
-        .onChange(of: capabilities?.ticket()) { _ in
+        .onChange(of: capabilities.ticket()) { _ in
             model.capabilities = capabilities
             Task { await model.load() }
         }
@@ -58,33 +58,7 @@ struct McpSettingsView: View {
             guard let events else { return }
             for await _ in events.events([ServerChannel.mcpChanged]) { await model.load() }
         }
-        .task { await events?.fallbackPoll { await model.load() } }
-    }
-
-    /// The two presentations on this screen, behind one `.sheet`.
-    private enum DetailSheet: Identifiable {
-        case sheet(McpSheetRoute)
-        case question(McpSwitchQuestion)
-
-        var id: String {
-            switch self {
-            case .sheet(let s): return "sheet-\(s.id)"
-            case .question(let q): return "question-\(q.id)"
-            }
-        }
-    }
-
-    private var detailSheet: Binding<DetailSheet?> {
-        Binding(
-            get: {
-                if let sheet { return .sheet(sheet) }
-                if let question { return .question(question) }
-                return nil
-            },
-            set: { route in
-                if route == nil { sheet = nil; question = nil }
-            }
-        )
+        .task { await events.fallbackPoll { await model.load() } }
     }
 
     private func open(_ kind: McpSheetRoute.Kind) {
@@ -264,7 +238,7 @@ struct McpServerDetailView: View {
     @State private var sheet: McpSheetRoute?
     @State private var question: McpSwitchQuestion?
     @State private var showAll = false
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
 
     private var writeTicket: ServerCapabilities.ReadingTicket? {
         if let capabilities, McpSettingsModel.engineRefused(capabilities) { return nil }
@@ -312,6 +286,32 @@ struct McpServerDetailView: View {
         }
         .closesOnServerIdentityChange($sheet)
         .closesOnServerIdentityChange($question)
+    }
+
+    /// The two presentations on this screen, behind one `.sheet`.
+    private enum DetailSheet: Identifiable {
+        case sheet(McpSheetRoute)
+        case question(McpSwitchQuestion)
+
+        var id: String {
+            switch self {
+            case .sheet(let s): return "sheet-\(s.id)"
+            case .question(let q): return "question-\(q.id)"
+            }
+        }
+    }
+
+    private var detailSheet: Binding<DetailSheet?> {
+        Binding(
+            get: {
+                if let sheet { return .sheet(sheet) }
+                if let question { return .question(question) }
+                return nil
+            },
+            set: { route in
+                if route == nil { sheet = nil; question = nil }
+            }
+        )
     }
 
     private func open(_ kind: McpSheetRoute.Kind) {

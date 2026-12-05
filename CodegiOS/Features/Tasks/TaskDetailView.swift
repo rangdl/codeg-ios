@@ -16,7 +16,7 @@ struct TaskDetailView: View {
 
     init(taskID: Int, store: WorkTaskStore, capabilities: ServerCapabilities) {
         self.store = store
-        _model = State(initialValue: TaskDetailModel(taskID: taskID, capabilities: capabilities, store: store))
+        _model = StateObject(wrappedValue: TaskDetailModel(taskID: taskID, capabilities: capabilities, store: store))
     }
 
     var body: some View {

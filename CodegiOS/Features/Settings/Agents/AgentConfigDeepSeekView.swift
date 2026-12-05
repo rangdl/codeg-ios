@@ -16,7 +16,7 @@ struct DeepSeekConfigSection: View {
     /// The providers DeepSeek can bind (serving Anthropic Messages).
     let providers: [ModelProviderInfo]
 
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
 
     enum Source: Hashable { case custom, provider }
     struct Banner: Equatable { let text: String; let isError: Bool }
@@ -24,7 +24,7 @@ struct DeepSeekConfigSection: View {
     @State private var openedApiKey: String
     @State private var openedBaseUrl: String
     @State private var openedBinding: ProviderBindingArgs?
-    @StateObject private var ticket: ServerCapabilities.ReadingTicket?
+    @State private var ticket: ServerCapabilities.ReadingTicket?
 
     @State private var apiKey: String
     @State private var baseUrl: String
@@ -60,7 +60,7 @@ struct DeepSeekConfigSection: View {
     /// Binding a provider is offered on a server whose providers serve formats
     /// (codeg ≥ 0.50.1, by the list's own shape), once there is one to pick.
     private var bindingShown: Bool {
-        (capabilities?.shows(.modelProvidersV2) ?? false || providers.contains { $0.schema == .v2 })
+        (capabilities.shows(.modelProvidersV2) ?? false || providers.contains { $0.schema == .v2 })
             && (!providers.isEmpty || agent.modelProviderId != nil)
             && (speaksAnthropic || agent.modelProviderId != nil)
     }
@@ -103,7 +103,7 @@ struct DeepSeekConfigSection: View {
 
     /// The routes editor: a server with the routes API and a bridge that reads them.
     private var routesShown: Bool {
-        (capabilities?.shows(.deepseekProviderRoutes) ?? false) && DeepSeekConfig.readsProviderRoutes(version)
+        (capabilities.shows(.deepseekProviderRoutes) ?? false) && DeepSeekConfig.readsProviderRoutes(version)
     }
 
     private var divider: some View { Divider().overlay(Theme.hairline) }
@@ -133,7 +133,7 @@ struct DeepSeekConfigSection: View {
                 DeepSeekRoutesEditor(client: client, capabilities: capabilities)
             }
         }
-        .task { if ticket == nil { ticket = capabilities?.ticket() } }
+        .task { if ticket == nil { ticket = capabilities.ticket() } }
         .task(id: banner) {
             guard banner != nil else { return }
             try? await Task.sleep(for: .seconds(5))
@@ -302,7 +302,7 @@ private struct DeepSeekRoutesEditor: View {
     @State private var confirmClear = false
 
     init(client: CodegClient?, capabilities: ServerCapabilities?) {
-        _routes = State(initialValue: DeepSeekRoutesModel(backend: client, capabilities: capabilities))
+        _routes = StateObject(wrappedValue: DeepSeekRoutesModel(backend: client, capabilities: capabilities))
     }
 
     private var divider: some View { Divider().overlay(Theme.hairline) }

@@ -17,7 +17,7 @@ struct SettingsView: View {
     @EnvironmentObject private var language: LanguageStore
 
     /// The selected server's version reading (absent only outside the app shell).
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
 
     private var selectedServer: ServerProfile? {
         store.servers.first { $0.id == selectedServerID }
@@ -28,9 +28,7 @@ struct SettingsView: View {
             CodegBackground()
             ScrollView {
                 VStack(spacing: 22) {
-                    if let capabilities {
-                        ServerVersionNotice(capabilities: capabilities, scope: .upgradeAndFailure)
-                    }
+                    ServerVersionNotice(capabilities: capabilities, scope: .upgradeAndFailure)
                     personalizationSection
                     aiSection
                     integrationsSection
@@ -44,7 +42,7 @@ struct SettingsView: View {
         }
         .screenTitle("Settings", compact: horizontalSizeClass == .compact)
         .navigationDestination(for: SettingsLeaf.self) { leaf in
-            leaf.destination(store: store, selectedServerID: selectedServerID, versionModel: versionModel)
+            leaf.destination(store: store, selectedServerID: selectedServerID, capabilities: capabilities)
         }
     }
 

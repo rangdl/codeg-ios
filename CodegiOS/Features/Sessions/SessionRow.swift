@@ -30,13 +30,13 @@ struct SessionRow: View {
     /// When set, the context menu offers "Move to…" — for a conversation that
     /// may move (a root regular or chat row).
     var onMove: (() -> Void)? = nil
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var capabilities: ServerCapabilities
 
     /// What the agent waits on the user for — known only for a conversation
     /// a session screen of this app holds live right now (plan U11: no
     /// snapshot polling for the lists).
     private var awaiting: AwaitingKind? {
-        guard let identity = capabilities?.identity else { return nil }
+        guard let identity = capabilities.identity else { return nil }
         return AttentionRegistry.shared.kind(baseURL: identity.baseURL, token: identity.token,
                                              conversationID: conversation.id)
     }

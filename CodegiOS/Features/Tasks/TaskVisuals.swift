@@ -260,7 +260,7 @@ extension View {
 }
 
 private struct TaskNoticeToast: ViewModifier {
-    let writes: TaskWrites
+    @ObservedObject var writes: TaskWrites
     @State private var shown: TaskNotice?
     @State private var tick = 0
 

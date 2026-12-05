@@ -8,8 +8,8 @@ struct SkillsSettingsView: View {
     @StateObject private var model: SkillsSettingsModel
     @State private var editorRoute: EditorRoute?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @EnvironmentObject private var events: ServerEventHub?
-    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var events: ServerEventHub
+    @EnvironmentObject private var capabilities: ServerCapabilities
 
     /// An editor, with the agent and the capability reading it opened on —
     /// every read and save goes to THAT agent, whatever the list shows by then.
@@ -54,17 +54,17 @@ struct SkillsSettingsView: View {
     /// New and delete need codeg 0.46's `create` / two-step delete — never
     /// guessed: off while the version is unknown or below the minimum.
     private var canCreateAndDelete: Bool {
-        capabilities?.state(.skillsCreateAndTwoStepDelete) == .supported
+        capabilities.state(.skillsCreateAndTwoStepDelete) == .supported
     }
 
     private func openNewSkill() {
         guard let agent = model.resultAgent ?? model.selectedAgent,
-              let snapshot = try? capabilities?.gate(.skillsCreateAndTwoStepDelete) else { return }
+              let snapshot = try? capabilities.gate(.skillsCreateAndTwoStepDelete) else { return }
         editorRoute = .add(agent: agent, snapshot: snapshot)
     }
 
     private func openEditor(_ skill: AgentSkillItem) {
-        guard let agent = model.resultAgent, let snapshot = capabilities?.snapshot() else { return }
+        guard let agent = model.resultAgent, let snapshot = capabilities.snapshot() else { return }
         editorRoute = .edit(skill, agent: agent, snapshot: snapshot)
     }
 
@@ -120,7 +120,7 @@ struct SkillsSettingsView: View {
                 if event == .refresh { await model.load() } else { await model.reloadCurrent() }
             }
         }
-        .task { await events?.fallbackPoll { await model.reloadCurrent() } }
+        .task { await events.fallbackPoll { await model.reloadCurrent() } }
     }
 
     @ViewBuilder
