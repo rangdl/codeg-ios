@@ -86,7 +86,10 @@ struct AskQuestionCard: View {
         .modifier(AskCardChrome(enabled: !readOnly))
         // The host keys this card by question id, but stay correct on our own if
         // a replacement set ever renders into the same instance.
-        .onChange(of: pending.questionId) { which owns scrolling
+        .onChange(of: pending.questionId) { id in fold.present(id) }
+    }
+
+    /// In stream (read-only) the card sits in a timeline row, which owns scrolling
     /// and width — so render the questions inline (no nested fixed-height scroller).
     /// Interactive, the card is pinned over the compose bar and caps its own height.
     @ViewBuilder private var questionsList: some View {
