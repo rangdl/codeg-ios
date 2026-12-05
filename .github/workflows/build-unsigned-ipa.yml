@@ -251,6 +251,11 @@ jobs:
       # (TrollStore / Sideloadly). The release is tagged with the tag that was
       # pushed, so the URL is stable and self-describing; a re-run of the same tag
       # replaces the asset instead of failing.
+      #
+      # Notes: a formal release's body comes from the ANNOTATED TAG itself
+      # (`--notes-from-tag`), which is where `scripts/release.sh` writes the
+      # curated, user-facing notes. Do not substitute a generated string here —
+      # that silently discards everything the release notes said.
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -261,13 +266,20 @@ jobs:
           BUILD_SHA: ${{ steps.commit.outputs.sha }}
         run: |
           if [[ "$CHANNEL" == "release" ]]; then
-            NOTES="Unsigned IPA (min iOS 16.0), built from ${BUILD_SHA}."
+            # A tag whose message is empty would give an empty release body;
+            # fall back to the build provenance line so the page is never blank.
+            if [ -n "$(git tag -l --format='%(contents)' "$TAG")" ]; then
+              NOTES_ARGS=(--notes-from-tag)
+            else
+              echo "::warning title=tag has no message::$TAG has no annotation; falling back to a provenance note"
+              NOTES_ARGS=(--notes "Unsigned IPA (min iOS 16.0), built from ${BUILD_SHA}.")
+            fi
             if gh release view "$TAG" >/dev/null 2>&1; then
               gh release upload "$TAG" "$IPA_NAME" --clobber
             else
               gh release create "$TAG" "$IPA_NAME" \
                 --title "$RELEASE_TITLE" \
-                --notes "$NOTES" \
+                "${NOTES_ARGS[@]}" \
                 --target "$BUILD_SHA"
             fi
           else
