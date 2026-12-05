@@ -22,6 +22,9 @@ struct RootView: View {
     @AppStorage(ChatHtmlPreference.key) private var chatHtmlRendering = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
+    /// Set on entering the background, so the return to the foreground (and
+    /// not every inactive → active flicker) re-reads the server version.
+    @State private var wasInBackground = false
 
     var body: some View {
         Group {
@@ -53,6 +56,16 @@ struct RootView: View {
         // Lets a screen open another conversation the same way every entry
         // point does (a fork's "open the original").
         .environment(\.openCodegConversation, OpenConversationAction { model.open(.conversation($0)) })
+        // A to-do's conversation, opened from the to-do.
+        .environment(\.openTaskConversation, OpenTaskConversationAction { model.open(.taskConversation(conversationID: $0, taskID: $1)) })
+        // A to-do's page, as its `codeg://task/<id>` link opens it.
+        .environment(\.openWorkTask, OpenWorkTaskAction { id in
+            if let url = URL(string: "codeg://task/\(id)") { model.handle(url: url) }
+        })
+        // The selected server's capabilities, for every screen and sheet.
+        .environmentObject(model.capabilities)
+        .environmentObject(model.events)
+        .environmentObject(model.taskBoard)
         .preferredColorScheme(appearance.mode.colorScheme)
         .onOpenURL { model.handle(url: $0) }
         // iOS 16 has no `onChange(initial:)`, so seed the value here and keep
@@ -67,6 +80,26 @@ struct RootView: View {
         .onChange(of: model.selectedServer?.urlString) { _ in
             model.selectedServerEndpointChanged()
         }
+        // Capabilities follow the selected server's identity (profile + URL +
+        // token): a change turns every answer "unknown" at once and re-reads
+        // `/health`. Coming back to the foreground re-reads it too.
+        .onChange(of: model.serverIdentity) { identity in
+            model.capabilities.setIdentity(identity)
+        }
+        .onAppear { model.capabilities.setIdentity(model.serverIdentity) }
+        // The board's rows follow the capabilities' reading: another server
+        // starts over, a newly confirmed version reads them again.
+        .onChange(of: model.capabilities.ticket()) { phase in
+            switch phase {
+            case .background:
+                wasInBackground = true
+            case .active where wasInBackground:
+                wasInBackground = false
+                model.capabilities.refresh()
+            default:
+                break
+            }
+        }
         // App-wide activity pulse: feeds the Activity tab, its sidebar badge,
         // and the bottom running bar. Restarts when the scene activates or the
         // server identity/endpoint changes; pauses in the background.
@@ -74,9 +107,23 @@ struct RootView: View {
             guard scenePhase == .active else { return }
             await model.activity.autoRefresh(client: model.selectedClient())
         }
+        // The global event socket: open while the app is in the foreground
+        // with a server selected; closed in the background, and reopened
+        // against the new server when the identity changes.
+        .task(id: EventHubKey(identity: model.serverIdentity, foreground: scenePhase != .background)) {
+            guard scenePhase != .background, let identity = model.serverIdentity else { return }
+            await model.events.maintain(identity)
+        }
         .sheet(isPresented: $model.serversSheetPresented) {
             ManageServersSheet(store: model.serverStore, selectedServerID: $model.selectedServerID)
         }
+    }
+
+    /// Identity for the event hub's `.task`: the server it talks to, and
+    /// whether the app is in the foreground.
+    private struct EventHubKey: Equatable {
+        let identity: ServerIdentity?
+        let foreground: Bool
     }
 
     /// Identity for the activity poller's `.task` — composes everything that
@@ -164,6 +211,11 @@ struct RootView: View {
                 client: model.selectedClient(),
                 onOpen: { model.open(.conversation($0)) }
             )
+        case .tasks:
+            TaskBoardView(store: model.taskBoard, capabilities: model.capabilities)
+                .background(CodegBackground())
+                .navigationTitle("To-dos")
+                .id(model.selectedServerID)
         case nil:
             ColumnPlaceholder(
                 icon: "sidebar.left",
@@ -185,6 +237,7 @@ struct RootView: View {
                   let client = model.serverStore.client(for: server),
                   let conversationID = model.selectedConversationID {
             SessionDetailView(server: server, client: client, conversationID: conversationID,
+                              drivingTaskID: model.conversationDriver.flatMap { $0.conversationID == conversationID ? $0.taskID : nil },
                               onOpenSession: { model.open(.newSession($0)) })
                 // Recreate the stateful detail model when the conversation, the
                 // server, or its token changes — so it never streams against a
@@ -461,11 +514,19 @@ private struct RouteDestination: View {
                                   onOpenSession: { open(.newSession($0)) })
                     .id("\(server.id)|\(id)|\(client.token.hashValue)")
                     .toolbar(.hidden, for: .tabBar)
+            case .taskConversation(let id, let taskID):
+                SessionDetailView(server: server, client: client, conversationID: id, drivingTaskID: taskID,
+                                  onOpenSession: { open(.newSession($0)) })
+                    .id("\(server.id)|\(id)|\(client.token.hashValue)")
+                    .toolbar(.hidden, for: .tabBar)
             case .newSession(let request):
                 SessionDetailView(server: server, client: client, newSession: request,
                                   onOpenSession: { open(.newSession($0)) })
                     .id(request.id)
                     .toolbar(.hidden, for: .tabBar)
+            case .workTask(let id):
+                TaskDetailView(taskID: id, store: model.taskBoard, capabilities: model.capabilities)
+                    .id("\(server.id)|task-\(id)")
             case .project(let id):
                 ProjectDetailView(
                     client: client,
@@ -502,6 +563,9 @@ private struct SplitSidebar: View {
             Label("Activity", systemImage: "waveform")
                 .tag(SidebarSection.activity)
                 .badge(model.activity.runningCount)
+            // The board's own row; its "needs you" count shows on the board, not here.
+            Label("To-dos", systemImage: "checklist")
+                .tag(SidebarSection.tasks)
         }
         .navigationTitle(model.selectedServer?.name ?? "Codeg")
         .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)

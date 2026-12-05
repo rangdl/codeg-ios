@@ -80,12 +80,12 @@ final class DelegationChildWatch: ObservableObject {
         init(stream: EventStream) { self.stream = stream }
     }
 
-    private var watches: [String: Watch] = [:]
-    private var releases: [String: Task<Void, Never>] = [:]
-    private var reopens: [String: Int] = [:]
-    private var reopenTasks: [String: Task<Void, Never>] = [:]
-    private var wanted: Set<String> = []
-    private var endpoint: (baseURL: URL, token: String)?
+    @Published private var watches: [String: Watch] = [:]
+    @Published private var releases: [String: Task<Void, Never>] = [:]
+    @Published private var reopens: [String: Int] = [:]
+    @Published private var reopenTasks: [String: Task<Void, Never>] = [:]
+    @Published private var wanted: Set<String> = []
+    @Published private var endpoint: (baseURL: URL, token: String)?
 
     static let maxChildren = 4
     private static let releaseGrace: Duration = .seconds(2)
@@ -152,7 +152,9 @@ final class DelegationChildWatch: ObservableObject {
                     self.publish(id, watch.tally)
                 case .event(let envelope):
                     if watch.tally.apply(envelope.event) { self.publish(id, watch.tally) }
-                case .pong:
+                case .pong, .channel:
+                    // A session's stream is opened without `deliversChannels`, so a
+                    // firehose `.channel` never arrives here.
                     break
                 case .detached(let reason):
                     self.dropped(id, gone: reason == "connection_gone")
@@ -205,7 +207,7 @@ final class DelegationChildWatch: ObservableObject {
 /// where it started. Written while drawing, so it is not observed.
 @MainActor
 final class LiveClockStore: ObservableObject {
-    private var startedAt: [String: Date] = [:]
+    @Published private var startedAt: [String: Date] = [:]
     private static let maxTracked = 512
 
     /// The moment `key` started running, recording now if it is new.

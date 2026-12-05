@@ -245,8 +245,8 @@ final class ChatGlobalSettingsModel: ObservableObject {
 
     // MARK: - Coalescing serial senders
 
-    private var prefixSaving = false
-    private var prefixPending = false
+    @Published private var prefixSaving = false
+    @Published private var prefixPending = false
     func savePrefix() {
         guard prefixValid else { return }
         prefixPending = true
@@ -268,8 +268,8 @@ final class ChatGlobalSettingsModel: ObservableObject {
         }
     }
 
-    private var languageSaving = false
-    private var languagePending = false
+    @Published private var languageSaving = false
+    @Published private var languagePending = false
     func saveLanguage() {
         languagePending = true
         Task { await drainLanguage() }
@@ -290,8 +290,8 @@ final class ChatGlobalSettingsModel: ObservableObject {
         }
     }
 
-    private var filterSaving = false
-    private var filterPending = false
+    @Published private var filterSaving = false
+    @Published private var filterPending = false
     func saveFilter() {
         filterPending = true
         Task { await drainFilter() }
@@ -322,8 +322,8 @@ final class ChatGlobalSettingsModel: ObservableObject {
         }
     }
 
-    private var webhooksSaving = false
-    private var webhooksPending = false
+    @Published private var webhooksSaving = false
+    @Published private var webhooksPending = false
     func saveWebhooks() {
         webhooksPending = true
         Task { await drainWebhooks() }

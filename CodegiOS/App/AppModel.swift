@@ -12,6 +12,18 @@ final class AppModel: ObservableObject {
     /// folders) — the poll-based stand-in for the future persistent event hub.
     let activity = ActivityModel()
 
+    /// What the selected server can do, by its reported version (plan §3.1).
+    /// Follows `serverIdentity` (RootView feeds it).
+    let capabilities = ServerCapabilities()
+
+    /// The selected server's global event socket (plan §3.3). RootView keeps it
+    /// connected in the foreground; screens subscribe by channel.
+    let events = ServerEventHub()
+
+    /// The selected server's to-do board rows (appendix E §E.3.3), shared by
+    /// every board view and task page; follows `capabilities`' reading.
+    let taskBoard: WorkTaskStore
+
     // MARK: - Server selection
 
     private static let lastServerKey = "codeg.lastSelectedServerID"
@@ -31,8 +43,11 @@ final class AppModel: ObservableObject {
     /// A "new task" occupying the detail column before its conversation exists.
     @Published var pendingNewSession: NewSessionRequest?
     @Published var sidebarSection: SidebarSection? = .chats
-    /// Pushes within the content column (currently: project detail).
+    /// Pushes within the content column (project detail, a to-do's page).
     @Published var contentPath: [Route] = []
+    /// The to-do driving the conversation in the detail column, when it was
+    /// opened from that to-do.
+    @Published var conversationDriver: (conversationID: Int, taskID: Int)?
 
     // MARK: - Compact-width (iPhone) navigation
 
@@ -66,16 +81,32 @@ final class AppModel: ObservableObject {
     init(serverStore: ServerStore? = nil) {
         let store = serverStore ?? ServerStore()
         self.serverStore = store
+        taskBoard = WorkTaskStore(capabilities: capabilities)
         // Restore the last-used server, falling back to the first. With servers
         // demoted out of the tab bar there is no "pick a server" landing screen
         // anymore — the app must come up already pointed at a server.
         let persisted = UserDefaults.standard.string(forKey: Self.lastServerKey).flatMap(UUID.init)
         self.selectedServerID = store.servers.first { $0.id == persisted }?.id ?? store.servers.first?.id
+        // A reconnect may be a restarted — possibly upgraded — server.
+        let capabilities = self.capabilities
+        events.onReconnect = { capabilities.refresh() }
+        events.onDisconnect = { capabilities.connectionLost(identity: $0) }
+        taskBoard.attach(hub: events)
     }
 
     var selectedServer: ServerProfile? {
         guard let id = selectedServerID else { return nil }
         return serverStore.servers.first { $0.id == id }
+    }
+
+    /// The selected server as a capability reading is keyed: profile + URL +
+    /// token. Observes the token revision so a token-only edit is a change.
+    var serverIdentity: ServerIdentity? {
+        _ = serverStore.tokenRevision
+        guard let server = selectedServer,
+              let baseURL = server.baseURL,
+              let token = serverStore.token(for: server) else { return nil }
+        return ServerIdentity(profileID: server.id, baseURL: baseURL, token: token)
     }
 
     /// HTTP client for the selected server, if its token resolves.
@@ -97,6 +128,13 @@ final class AppModel: ObservableObject {
         case .conversation(let id):
             pendingNewSession = nil
             selectedConversationID = id
+            conversationDriver = nil
+        case .taskConversation(let id, let taskID):
+            pendingNewSession = nil
+            selectedConversationID = id
+            conversationDriver = (id, taskID)
+        case .workTask:
+            if contentPath.last != route { contentPath.append(route) }
         case .newSession(let request):
             selectedConversationID = nil
             pendingNewSession = request
@@ -147,11 +185,22 @@ final class AppModel: ObservableObject {
         guard let route = Route.from(url: url) else { return }
         linkArrivals += 1
         if isCompact {
-            let owner: AppTab = if case .project = route { .projects } else { .chats }
+            let owner: AppTab = switch route {
+            case .project: .projects
+            // The board lives under Activity's 待办 segment.
+            case .workTask: .activity
+            default: .chats
+            }
             selectedTab = owner
             paths[owner] = [route]
         } else {
-            if case .project = route { contentPath = [] }
+            switch route {
+            case .project: contentPath = []
+            case .workTask:
+                sidebarSection = .tasks
+                contentPath = []
+            default: break
+            }
             open(route)
         }
     }
@@ -180,7 +229,9 @@ final class AppModel: ObservableObject {
         paths = [:]
         settingsPath = []
         contentPath = []
+        conversationDriver = nil
         activity.reset()
+        taskBoard.reset()
         // Custom-agent identity is endpoint-local: an agent registered on one
         // server doesn't exist on another, and showing the old server's name
         // under a new server's rows would be worse than the slug fallback.

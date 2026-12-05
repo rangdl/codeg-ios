@@ -13,9 +13,18 @@ struct AgentDetailView: View {
     let client: CodegClient?
 
     @State private var draft: AgentDraft
+    /// The draft as the page opened, to tell a save that only flips the Codex
+    /// warning switch (`AgentsSettingsModel.saveAgentConfig`).
+    @State private var openedDraft: AgentDraft?
     @State private var enabled: Bool
     @State private var togglingEnabled = false
     @State private var providers: [ModelProviderInfo] = []
+    /// Why the providers list didn't load (shown with a retry — an empty
+    /// picker would otherwise read as "no providers").
+    @State private var providersError: String?
+    /// The binding was changed elsewhere while the user edited it: ask
+    /// whether to overwrite it.
+    @State private var bindingConflict = false
     @State private var preflight: PreflightResult?
     @State private var preflightLoading = true
     @State private var isSaving = false
@@ -31,6 +40,7 @@ struct AgentDetailView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @EnvironmentObject private var capabilities: ServerCapabilities?
 
     init(model: AgentsSettingsModel, agentType: AgentType, client: CodegClient?) {
         self.model = model
@@ -38,17 +48,22 @@ struct AgentDetailView: View {
         self.client = client
         let agent = model.agent(agentType)
         _draft = State(initialValue: agent.map { AgentDraft(agent: $0) } ?? AgentDraft())
+        _openedDraft = State(initialValue: agent.map { AgentDraft(agent: $0) })
         _enabled = State(initialValue: agent?.enabled ?? false)
     }
 
     private var agent: AcpAgentInfo? { model.agent(agentType) }
-    private var agentProviders: [ModelProviderInfo] { providers.filter { $0.agentType == agentType } }
+    /// The providers this agent can bind — by the message formats they serve
+    /// (V2), or the agent type they belong to (V1).
+    private var agentProviders: [ModelProviderInfo] { ProviderBinding.compatibleProviders(agentType, providers) }
     private var isInstalling: Bool { model.installing.contains(agentType) }
 
-    /// Kimi & Pi drive their own dedicated backends and carry their own save
-    /// button(s), so — like Hermes' raw editor — they hide the host "Save" and the
+    /// Kimi & Pi (and the Antigravity / DeepSeek panels) drive their own
+    /// saves, so — like Hermes' raw editor — they hide the host "Save" and the
     /// generic native-config escape hatch.
-    private var isSelfContainedAgent: Bool { agentType == .kimiCode || agentType == .pi }
+    private var isSelfContainedAgent: Bool {
+        agentType == .kimiCode || agentType == .pi || agentType == .antigravity || agentType == .deepSeek
+    }
     private var hostSaveShown: Bool { !isSelfContainedAgent && !agentType.isManagedOnDesktop }
 
     /// uv runtime readiness for the version row (uvx agents only). Derived from the
@@ -86,7 +101,7 @@ struct AgentDetailView: View {
         }
         .task {
             await loadPreflight()
-            providers = (try? await client?.listModelProviders()) ?? []
+            await loadProviders()
         }
         // Re-run preflight when an install finishes so checks + version reconcile.
         .onChange(of: isInstalling) { nowInstalling in
@@ -95,6 +110,12 @@ struct AgentDetailView: View {
         .alert("Couldn’t Save", isPresented: Binding.presenting($saveError)) {
             Button("OK", role: .cancel) { saveError = nil }
         } message: { Text(saveError ?? "") }
+        .confirmationDialog("The binding was changed elsewhere", isPresented: $bindingConflict, titleVisibility: .visible) {
+            Button("Overwrite with Mine", role: .destructive) { save(overwriteBinding: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This agent’s model provider binding was changed on another device after you opened this page. Overwrite it with your changes, or cancel and leave it as it is.")
+        }
         .alert("Install a specific version", isPresented: $showCustomVersion) {
             TextField("e.g. 1.2.3", text: $customVersionText)
                 .textInputAutocapitalization(.never).autocorrectionDisabled(true)
@@ -214,6 +235,13 @@ struct AgentDetailView: View {
 
     @ViewBuilder
     private func typeConfigSection(_ agent: AcpAgentInfo) -> some View {
+        if let providersError, ProviderBinding.acceptsProvider(agentType) {
+            RefreshErrorBanner(
+                message: String(localized: "Couldn’t load model providers: \(providersError)"),
+                retry: { Task { await loadProviders() } },
+                dismiss: { self.providersError = nil }
+            )
+        }
         AgentConfigSection(agentType: agentType, draft: $draft, providers: agentProviders,
                            model: model, agent: agent, client: client)
     }
@@ -222,7 +250,10 @@ struct AgentDetailView: View {
 
     @ViewBuilder
     private func installSection(_ agent: AcpAgentInfo) -> some View {
-        if let check = AgentVersion.check(agent, uvReady: uvReady) {
+        if let status = AgentVersion.systemStatus(
+            agent, systemCliFound: preflightLoading ? nil : AgentVersion.systemCliFound(preflight)) {
+            SystemAgentVersionSection(model: model, agent: agent, status: status, isInstalling: isInstalling)
+        } else if let check = AgentVersion.check(agent, uvReady: uvReady) {
             // Primary = the constructive action (Install/Upgrade); the rest
             // (Uninstall, Custom install) go in an overflow menu so the row never
             // wraps to a ragged second line.
@@ -571,7 +602,17 @@ struct AgentDetailView: View {
         }
     }
 
-    private func save() {
+    private func loadProviders() async {
+        guard let client, ProviderBinding.acceptsProvider(agentType) else { return }
+        do {
+            providers = try await client.listModelProviders()
+            providersError = nil
+        } catch {
+            providersError = error.localizedDescription
+        }
+    }
+
+    private func save(overwriteBinding: Bool = false) {
         guard agent != nil else { return }
         // Block a model_provider-mode save with no provider chosen (web parity) —
         // otherwise we'd persist an unlinked, credential-less agent.
@@ -598,7 +639,24 @@ struct AgentDetailView: View {
                     try await model.saveHermesConfig(AgentConfig.hermesStructuredBody(draft))
                     if let fresh = model.agent(.hermes) { draft = AgentDraft(agent: fresh) }
                 } else {
-                    try await model.saveAgentConfig(agentType, draft: draft)
+                    switch await model.saveAgentConfig(agentType, draft: draft, overwriteBinding: overwriteBinding,
+                                                       openedDraft: openedDraft) {
+                    case .saved:
+                        break
+                    case .failed(let message):
+                        saveError = message
+                        isSaving = false
+                        return
+                    case .bindingChangedElsewhere:
+                        bindingConflict = true
+                        isSaving = false
+                        return
+                    case .changedElsewhere:
+                        // Only the self-contained panels' saves report this.
+                        saveError = String(localized: "These settings were changed elsewhere. Reopen this page and try again.")
+                        isSaving = false
+                        return
+                    }
                 }
                 isSaving = false
                 dismiss()
@@ -615,6 +673,7 @@ struct AgentDetailView: View {
 /// Routes to the per-agent structured form. Any field a form doesn't surface is
 /// still reachable via the host's native-config editor (nothing is unreachable).
 struct AgentConfigSection: View {
+    @EnvironmentObject private var capabilities: ServerCapabilities?
     let agentType: AgentType
     @Binding var draft: AgentDraft
     let providers: [ModelProviderInfo]
@@ -639,14 +698,43 @@ struct AgentConfigSection: View {
         case .cursor:     CursorConfigSection(draft: $draft, client: client)
         case .kimiCode:   KimiConfigSection(model: model, agent: agent, client: client)
         case .pi:         PiConfigSection(model: model, agent: agent, client: client)
+        // codeg ≥ 0.50.0 launches the user's own `agy acp`; an older server's
+        // Antigravity is another agent entirely, managed on the desktop.
+        // Rebuilt for another server reading (identity or version), so its
+        // state and pending sign-in never carry over.
+        case .antigravity:
+            if capabilities?.shows(.antigravityPanel) == true {
+                AntigravityConfigSection(model: model, agent: agent, client: client, providers: providers)
+                    .id(PanelReading(capabilities))
+            } else {
+                if let capabilities, capabilities.version == nil {
+                    ServerVersionNotice(capabilities: capabilities, scope: .all)
+                }
+                DesktopManagedAgentNote()
+            }
+        case .deepSeek:
+            DeepSeekConfigSection(model: model, agent: agent, client: client, providers: providers)
+                .id(PanelReading(capabilities))
         // Built in since codeg 0.4x, with no panel here: configured in the
         // desktop app. The enable switch above still works.
-        case .deepSeek, .qoder, .antigravity, .kiro, .zCode, .trae, .commandCode, .miniMaxCode:
+        case .qoder, .kiro, .zCode, .trae, .commandCode, .miniMaxCode:
             DesktopManagedAgentNote()
         // A user-registered ACP agent has no structured form to route to — see
         // `CustomAgentConfigSection`.
         case .other:      CustomAgentConfigSection(agentType: agentType, agent: agent, draft: $draft, client: client)
         }
+    }
+}
+
+/// The server reading a panel was built under: the selected identity (by
+/// its epoch) and the version known for it. A re-check in flight keeps it.
+private struct PanelReading: Hashable {
+    let epoch: Int
+    let version: SemVer?
+
+    @MainActor init(_ capabilities: ServerCapabilities?) {
+        epoch = capabilities?.identityEpoch ?? 0
+        version = capabilities?.version
     }
 }
 

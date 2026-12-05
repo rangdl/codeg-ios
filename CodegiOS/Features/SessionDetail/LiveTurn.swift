@@ -174,9 +174,9 @@ final class LiveTextRun: ObservableObject, Identifiable {
     /// The full accumulated text, updated synchronously on every delta. NOT
     /// observed, so appends don't invalidate views between flushes; read via
     /// `fullText` for snapshotting.
-    private var buffer: String
+    @Published private var buffer: String
     /// Pending coalesce task; non-nil means a flush is already scheduled.
-    private var flushTask: Task<Void, Never>?
+    @Published private var flushTask: Task<Void, Never>?
 
     /// Coalesce window for streamed text, scaled with the accumulated length. Each
     /// flush re-parses the whole buffer (block Markdown), which is ~O(n), so a fixed
@@ -219,6 +219,12 @@ final class LiveTextRun: ObservableObject, Identifiable {
         }
     }
 
+    /// Replace the whole run (published at once).
+    func replace(with text: String) {
+        buffer = text
+        flushNow()
+    }
+
     /// Publish the buffer immediately and cancel any pending coalesce. Call when
     /// the turn finalizes / fails / is cancelled so the finalized render sees the
     /// complete text with no trailing reflow.
@@ -237,7 +243,7 @@ final class LiveTurn: ObservableObject, Identifiable {
     nonisolated let id: String
     @Published private(set) var segments: [LiveSegment] = []
     /// Tool-call lookup so `tool_call_update` finds its target in O(1).
-    private var toolIndex: [String: LiveToolCall] = [:]
+    @Published private var toolIndex: [String: LiveToolCall] = [:]
     /// Fatal error surfaced inline at the end of the turn.
     @Published var errorMessage: String?
     /// Server-supplied diagnostic evidence for that error (agent stderr tail,
@@ -281,7 +287,12 @@ final class LiveTurn: ObservableObject, Identifiable {
     /// stamps it on the turn's `user_message` (and the snapshot's
     /// `pending_user_message`), which is what tells this prompt's turn from
     /// another client's or the agent's own.
-    @Published var clientMessageId: String?
+var clientMessageId: String?
+    /// The prompt request went out (its answer may still be lost).
+var promptIssued = false
+    /// The server admitted THIS prompt: its echo (`user_message` with
+    /// `clientMessageId`), or a snapshot running it.
+var admitted = false
 
     init(id: String = "live-\(UUID().uuidString)") {
         self.id = id
@@ -419,6 +430,54 @@ final class LiveTurn: ObservableObject, Identifiable {
     /// have found it. Dropping also bounds memory: orphan text never accumulates.
     private func routeToSubAgent(_ delta: String, parent: String, thinking: Bool) {
         toolIndex[parent]?.appendTranscript(delta, thinking: thinking)
+    }
+
+    // MARK: - Failure
+
+    /// Record that this turn failed, without ending it. One account per turn:
+    /// the agent's own words win over codeg's verdict whichever arrives first;
+    /// otherwise the later one replaces the earlier. Returns whether the
+    /// failure line was set.
+    @discardableResult
+    func recordFailure(_ message: String, details: String?, fromAgent: Bool) -> Bool {
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+        if errorMessage != nil, errorFromAgent, !fromAgent { return false }
+        errorMessage = text
+        errorFromAgent = fromAgent
+        errorIsCancellation = false
+        if let trimmed = details?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            errorDetails = trimmed
+        }
+        return true
+    }
+
+    /// Take the agent's failure account out of the reply when it also came as
+    /// reply text, so it is said once — by the failure line (the desktop's
+    /// `dropEchoedFailureText`, the server's `drop_echoed_failure_text`): the
+    /// LAST occurrence of `account` (trimmed) in the LAST main-thread text run
+    /// goes; what's left either side is rejoined with a blank line, and a run
+    /// left empty is removed. Sub-agent text never reaches `segments`, so the
+    /// last text run is the main thread's. Returns whether anything was removed.
+    @discardableResult
+    func dropEchoedFailureText(_ account: String) -> Bool {
+        let account = account.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !account.isEmpty else { return false }
+        flushAllText()
+        guard let index = segments.lastIndex(where: { if case .text = $0 { return true }; return false }),
+              case .text(let run) = segments[index] else { return false }
+        let text = run.fullText
+        guard let range = text.range(of: account, options: .backwards) else { return false }
+        let before = String(text[..<range.lowerBound]).trimmingTrailingWhitespace
+        let after = String(text[range.upperBound...]).trimmingLeadingWhitespace
+        let next = before.isEmpty ? after : (after.isEmpty ? before : before + "\n\n" + after)
+        if next.isEmpty {
+            segments.remove(at: index)
+            rejoinRuns(at: index)
+        } else {
+            run.replace(with: next)
+        }
+        return true
     }
 
     /// Flush every text/reasoning run's pending coalesce immediately. Called when
@@ -607,5 +666,17 @@ final class LiveTurn: ObservableObject, Identifiable {
         }
         closeReply()
         return out
+    }
+}
+
+private extension String {
+    var trimmingTrailingWhitespace: String {
+        var s = Substring(self)
+        while let last = s.last, last.isWhitespace { s = s.dropLast() }
+        return String(s)
+    }
+
+    var trimmingLeadingWhitespace: String {
+        String(drop(while: \.isWhitespace))
     }
 }

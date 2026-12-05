@@ -14,6 +14,33 @@ struct AutomationsSettingsView: View {
     @State private var showCreate = false
     @State private var deleteTarget: AutomationInfo?
     @State private var runsFor: AutomationInfo?
+
+    /// Both sheets on this screen, behind one `.sheet` (iOS 16 keeps only the
+    /// last modifier on a view).
+    private enum SheetRoute: Identifiable {
+        case create
+        case runs(AutomationInfo)
+
+        var id: String {
+            switch self {
+            case .create: return "create"
+            case .runs(let a): return "runs-\(a.id)"
+            }
+        }
+    }
+
+    private var sheetRoute: Binding<SheetRoute?> {
+        Binding(
+            get: {
+                if showCreate { return .create }
+                if let runsFor { return .runs(runsFor) }
+                return nil
+            },
+            set: { route in
+                if route == nil { showCreate = false; runsFor = nil }
+            }
+        )
+    }
     @State private var busyIds = Set<Int>()
 
     var body: some View {
@@ -44,16 +71,19 @@ struct AutomationsSettingsView: View {
         }
         .task { await load() }
         .refreshable { await load() }
-        .sheet(isPresented: $showCreate) {
-            AutomationEditSheet(client: client, folders: folders) { draft in
-                Task {
-                    await create(draft)
-                    showCreate = false
+        // One `.sheet` for both: iOS 16 keeps only the last modifier on a view.
+        .sheet(item: sheetRoute) { route in
+            switch route {
+            case .create:
+                AutomationEditSheet(client: client, folders: folders) { draft in
+                    Task {
+                        await create(draft)
+                        showCreate = false
+                    }
                 }
+            case .runs(let automation):
+                AutomationRunsSheet(client: client, automation: automation)
             }
-        }
-        .sheet(item: $runsFor) { automation in
-            AutomationRunsSheet(client: client, automation: automation)
         }
         .confirmationDialog(
             "Delete this automation?",

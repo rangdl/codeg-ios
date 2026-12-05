@@ -139,6 +139,10 @@ enum AcpEvent: Hashable, Sendable, Decodable {
     /// Whether the agent has `session/fork` — emitted once its `initialize`
     /// has run (until then the snapshot's flag reads false).
     case forkSupported(supported: Bool)
+    /// Whether the agent offers `_session/rewind` — "edit and resend" a sent
+    /// message (codeg 0.49; claude-agent-acp ≥ 0.112.0, codex-acp ≥ 2.12.0).
+    /// Emitted once its `initialize` has run. An older server never sends it.
+    case rewindSupported(supported: Bool)
     /// The agent's slash commands, re-advertised. Replaces the whole list.
     case availableCommands([AvailableCommandInfo])
     // The connection's advisories and process facts — decoded in `SessionAdvisories.swift`.
@@ -327,6 +331,12 @@ enum AcpEvent: Hashable, Sendable, Decodable {
                 return
             }
             self = .forkSupported(supported: supported)
+        case "rewind_supported":
+            guard let supported = (try? c.decodeIfPresent(Bool.self, forKey: .supported)) ?? nil else {
+                self = .unknown(type: type)
+                return
+            }
+            self = .rewindSupported(supported: supported)
         case "available_commands":
             // A list that does not decode is not an empty one: replacing the
             // menu with nothing would be worse than ignoring the update.
@@ -411,6 +421,10 @@ struct LiveSessionSnapshot: Sendable, Decodable {
     /// so only an initialized connection's value is an answer (see
     /// ``ForkSupport``); nil from a server that doesn't send it.
     let forkSupported: Bool?
+    /// Whether the agent offers `_session/rewind` (codeg 0.49). The server
+    /// leaves the key out when false, and an older server never sends it — so
+    /// absent reads false: only a `true` is evidence an edit may go out.
+    let rewindSupported: Bool
     /// The agent's slash commands as the connection holds them. Nil when the
     /// field is absent or did not decode — never read as "no commands".
     let availableCommands: [AvailableCommandInfo]?
@@ -433,7 +447,7 @@ struct LiveSessionSnapshot: Sendable, Decodable {
         case connectionId, conversationId, folderId, status, externalId, eventSeq
         case liveMessage, activeToolCalls, pendingPermission, pendingQuestion, pendingPlanApproval
         case lastError, sessionFailures, feedback, feedbackToolAvailable, nativeSteeringAvailable
-        case forkSupported
+        case forkSupported, rewindSupported
         case availableCommands
         case pendingUserMessage
         case toolApprovals
@@ -485,6 +499,7 @@ struct LiveSessionSnapshot: Sendable, Decodable {
         nativeSteeringAvailable = ((try? c.decodeIfPresent(Bool.self, forKey: .nativeSteeringAvailable)) ?? nil) ?? false
         runs = ConnectionRunsSnapshot.lenient(from: decoder)
         forkSupported = (try? c.decodeIfPresent(Bool.self, forKey: .forkSupported)) ?? nil
+        rewindSupported = ((try? c.decodeIfPresent(Bool.self, forKey: .rewindSupported)) ?? nil) == true
         availableCommands = (try? c.decodeIfPresent([AvailableCommandInfo].self, forKey: .availableCommands)) ?? nil
         let pendingUser = (try? c.decodeIfPresent(PendingUserMessage.self, forKey: .pendingUserMessage)) ?? nil
         pendingUserMessageId = pendingUser?.messageId
@@ -528,11 +543,22 @@ struct SessionLastError: Sendable, Decodable {
 /// In-flight assistant message carried by a snapshot (Rust `LiveMessage`).
 struct LiveMessageSnapshot: Sendable, Decodable {
     let content: [LiveContentBlockSnapshot]
+    /// The in-flight turn's terminal failure, in the agent's own words
+    /// (`turn_error`, codeg ≥ 0.48.1). When the agent also sent it as reply
+    /// text, the server has already taken that copy out of `content`.
+    let turnError: String?
 
-    private enum CodingKeys: String, CodingKey { case content }
+    private enum CodingKeys: String, CodingKey { case content, turnError }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         content = try c.decodeIfPresent([LiveContentBlockSnapshot].self, forKey: .content) ?? []
+        turnError = try c.decodeIfPresent(String.self, forKey: .turnError)
+    }
+
+    /// `turnError`, trimmed; nil when blank.
+    var failure: String? {
+        let t = turnError?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return t.isEmpty ? nil : t
     }
 }
 
@@ -684,6 +710,14 @@ struct AcpAgentInfo: Decodable, Identifiable, Hashable, Sendable {
     let installedVersion: String?
     let env: [String: String]?
     let modelProviderId: Int?
+    /// The bound format (`model_provider_protocol`, codeg ≥ 0.50.1; absent on
+    /// older servers). Raw string, sent back verbatim.
+    let modelProviderProtocol: String?
+    /// The agent's own model value for the bound provider
+    /// (`model_provider_model`, codeg ≥ 0.50.1) — Claude's slot JSON, Codex's
+    /// model config, else a model id. Raw string, sent back verbatim: a V2
+    /// server treats a binding sent without it as "no model".
+    let modelProviderModel: String?
 
     // MARK: Identity (codeg ≥0.22.0 — custom ACP agents)
     /// Display icon for a user-registered agent, normally an inlined
@@ -718,6 +752,12 @@ struct AcpAgentInfo: Decodable, Identifiable, Hashable, Sendable {
     /// `"binary" | "npx" | "uvx" | "system"`. Optional + leniently handled:
     /// absent/unknown → no managed-version row (see ``AgentVersion/check(_:uvReady:)``).
     let distributionType: String?
+    /// For a `system` agent (one codeg launches but never installs): where to
+    /// get it (`install_url`). Nil for every agent codeg installs.
+    let installUrl: String?
+    /// For a `system` agent: whether its own updater can upgrade it
+    /// (`acp_update_system_agent`). Absent on an older server → no Upgrade.
+    let supportsSelfUpdate: Bool?
 
     // MARK: Native config files (per-type; most are nil for a given agent)
     /// The agent's `config.json` as a raw JSON string (claude/gemini/openclaw use

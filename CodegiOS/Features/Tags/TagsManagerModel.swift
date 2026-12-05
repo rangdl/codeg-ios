@@ -27,7 +27,7 @@ final class TagsManagerModel: ObservableObject {
 
     /// Bumped by every change made here. A read started before one would hand
     /// back a list without it (or with what it removed).
-    private var generation = 0
+    @Published private var generation = 0
 
     init(client: CodegClient) {
         self.client = client

@@ -31,10 +31,10 @@ final class FolderGitModel: ObservableObject {
     /// *after* the sheet dismisses (so its credential sheet doesn't stack).
     @Published var pushAfterCommitDismiss = false
 
-    private var credentialContinuation: CheckedContinuation<GitCredentialOutcome?, Never>?
+    @Published private var credentialContinuation: CheckedContinuation<GitCredentialOutcome?, Never>?
     /// Identity of the prompt whose continuation is currently suspended — lets the
     /// sheet's teardown safety net cancel only the request it was showing.
-    private var pendingPromptID: UUID?
+    @Published private var pendingPromptID: UUID?
 
     init(client: CodegClient, rootPath: String, folderId: Int?) {
         self.client = client

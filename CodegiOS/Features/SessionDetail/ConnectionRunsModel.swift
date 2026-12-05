@@ -31,7 +31,7 @@ final class ConnectionRunsModel: ObservableObject {
     /// The agent session (`external_id`) the task rows belong to.
     @Published private(set) var sessionID: String?
     /// The last event seq applied, or the last fresh snapshot's.
-    private(set) var lastSeq: UInt64?
+    @Published private(set) var lastSeq: UInt64?
 
     /// AIR async tasks, settled rows included (see ``AsyncTasks``).
     @Published private(set) var asyncTasks: [AsyncTaskRecord] = []
@@ -71,14 +71,14 @@ final class ConnectionRunsModel: ObservableObject {
     @Published var stopNotice: String?
 
     /// Sends a stop: `(connectionId, taskId) -> stopped`. Wired by the view model.
-    var stopAction: (@MainActor (String, String) async throws -> Bool)?
+    @Published var stopAction: (@MainActor (String, String) async throws -> Bool)?
     /// A turn the agent started on its own just settled. Its content never
     /// streamed to this client (codeg draws it from the agent's transcript),
     /// so the owner re-reads the transcript. Wired by the view model.
-    var onAutonomousTurnSettled: (@MainActor () -> Void)?
+    @Published var onAutonomousTurnSettled: (@MainActor () -> Void)?
     /// A fresh snapshot of `connection` left its goal vocabulary undecided
     /// (`initialize` still in flight). Wired by the view model to read again.
-    var onGoalActionsUndecided: (@MainActor (String) -> Void)?
+    @Published var onGoalActionsUndecided: (@MainActor (String) -> Void)?
 
     /// The running list the chip counts and the sheet draws.
     var liveRuns: LiveRuns {

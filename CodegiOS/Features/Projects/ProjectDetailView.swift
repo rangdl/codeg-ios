@@ -84,6 +84,8 @@ private struct FolderDetailContent: View {
     @StateObject private var git: FolderGitModel
     @StateObject private var terminal: TerminalSession
     @State private var showCommit = false
+    @EnvironmentObject private var taskBoard
+    @EnvironmentObject private var capabilities
 
     init(client: CodegClient, folder: FolderDetail, activity: ActivityModel) {
         self.client = client
@@ -177,13 +179,16 @@ private struct FolderDetailContent: View {
         case .terminal:
             // Edge-to-edge: the terminal manages its own internal inset.
             FolderTerminalView(session: terminal)
+        case .tasks:
+            // This project's to-dos (its board, fixed to the folder).
+            TaskBoardView(store: taskBoard, capabilities: capabilities, fixedFolderID: folder.id)
         }
     }
 }
 
 /// The Files / Changes / Commits selector — mirrors the codeg desktop aux panel.
 enum FolderTab: String, CaseIterable, Identifiable {
-    case files, changes, commits, terminal
+    case files, changes, commits, terminal, tasks
     var id: String { rawValue }
     var label: LocalizedStringKey {
         switch self {
@@ -191,6 +196,7 @@ enum FolderTab: String, CaseIterable, Identifiable {
         case .changes: "Changes"
         case .commits: "Commits"
         case .terminal: "Terminal"
+        case .tasks: "To-dos"
         }
     }
 }

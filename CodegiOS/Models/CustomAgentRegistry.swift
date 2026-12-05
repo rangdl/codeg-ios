@@ -34,12 +34,12 @@ final class CustomAgentRegistry: ObservableObject {
 
     /// Endpoint the cache currently describes, so a server switch drops the
     /// previous server's agent names instead of showing them.
-    private var currentEndpoint: String?
+    @Published private var currentEndpoint: String?
     /// Endpoint whose agent list was fetched SUCCESSFULLY. Tracked separately
     /// from `entries`: the overwhelmingly common server has no custom agents at
     /// all, so a fetch that worked perfectly still leaves `entries` empty.
-    private var loadedEndpoint: String?
-    private var inFlight = false
+    @Published private var loadedEndpoint: String?
+    @Published private var inFlight = false
 
     private init() {}
 

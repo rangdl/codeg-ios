@@ -21,7 +21,7 @@ final class TagWriteSession: ObservableObject {
     /// The last refusal, for whichever picker shows this session.
     @Published var failure: String?
     /// Pickers showing this session right now.
-    fileprivate var holders = 0
+    @Published fileprivate var holders = 0
 
     fileprivate init(endpoint: String, conversationID: Int, api: any ConversationTagsAPI, confirmed: Set<Int>) {
         self.endpoint = endpoint
@@ -49,18 +49,18 @@ final class TagWriteRegistry: ObservableObject {
     static let shared = TagWriteRegistry()
 
     /// Told of every write the server confirmed, with the row as it now stands.
-    var onConfirmed: (TagWriteSession, ConversationSummary) -> Void = { session, summary in
+    @Published var onConfirmed: (TagWriteSession, ConversationSummary) -> Void = { session, summary in
         NotificationCenter.default.post(
             name: .conversationTagsDidChange,
             object: ConversationTagsChange(endpoint: session.endpoint, conversationID: summary.id, tagIDs: summary.tagIds)
         )
     }
     /// Told when a tag was created, so lists re-read the definitions.
-    var onTagCreated: (ConversationTag) -> Void = { _ in
+    @Published var onTagCreated: (ConversationTag) -> Void = { _ in
         NotificationCenter.default.post(name: .conversationTagDefinitionsDidChange, object: nil)
     }
 
-    private var sessions: [String: TagWriteSession] = [:]
+    @Published private var sessions: [String: TagWriteSession] = [:]
 
     init() {}
 
@@ -184,7 +184,7 @@ final class TagPickerModel: ObservableObject {
     /// tags failed to load.
     @Published private(set) var session: TagWriteSession?
     @Published private(set) var loadError: String?
-    private var openSeq = 0
+    @Published private var openSeq = 0
 
     init(registry: TagWriteRegistry) {
         self.registry = registry

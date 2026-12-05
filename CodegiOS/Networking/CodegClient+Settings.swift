@@ -31,22 +31,36 @@ extension CodegClient {
 
     // MARK: - Model Providers
 
+    /// Providers in either server shape (`ModelProviderInfo` tells them apart
+    /// per element). Read with the raw decoder: top level snake_case, nested
+    /// objects camelCase, every key spelled as the server writes it.
     func listModelProviders() async throws -> [ModelProviderInfo] {
-        try await postJSON("list_model_providers", EmptyBody())
+        let data = try await send("list_model_providers", body: EmptyBody())
+        do { return try CodegJSON.rawDecoder.decode([ModelProviderInfo].self, from: data) }
+        catch { throw APIError.decoding(String(describing: error)) }
     }
 
+    /// Create in `schema`'s shape, retried once in the other shape on the 422
+    /// that says it's wrong — when the draft translates without loss (see
+    /// `ProviderShapeFlip`). Returns the shape that was accepted.
     @discardableResult
-    func createModelProvider(
-        name: String, apiUrl: String, apiKey: String, agentType: AgentType, model: String?
-    ) async throws -> ModelProviderInfo {
-        try await postJSON("create_model_provider", CreateModelProviderBody(
-            name: name, apiUrl: apiUrl, apiKey: apiKey, agentType: agentType, model: model
-        ))
+    func createModelProvider(_ draft: ModelProviderDraft, schema: ProviderSchema) async throws -> ProviderSchema {
+        try await ProviderShapeFlip.create(draft, schema: schema) { body in
+            _ = try await self.send("create_model_provider", body: body)
+        }
     }
 
+    /// Update in `schema`'s shape (the shape the provider was listed in), with
+    /// the same one-time flip — only for an edit that means the same in both
+    /// shapes. Returns how many running sessions still hold the old config,
+    /// and the shape accepted.
     @discardableResult
-    func updateModelProvider(_ body: UpdateModelProviderBody) async throws -> UpdateModelProviderResult {
-        try await postJSON("update_model_provider", body)
+    func updateModelProvider(_ change: ModelProviderChange, schema: ProviderSchema) async throws -> (affected: Int, schema: ProviderSchema) {
+        try await ProviderShapeFlip.update(change, schema: schema) { body in
+            let data = try await self.send("update_model_provider", body: body)
+            do { return try CodegJSON.rawDecoder.decode(UpdateModelProviderResult.self, from: data).affectedRunningSessions }
+            catch { throw APIError.decoding(String(describing: error)) }
+        }
     }
 
     func deleteModelProvider(id: Int) async throws {
@@ -64,47 +78,53 @@ extension CodegClient {
     }
 
     @discardableResult
-    func saveAgentSkill(agentType: AgentType, scope: AgentSkillScope, skillId: String, content: String, workspacePath: String? = nil, layout: AgentSkillLayout? = nil) async throws -> AgentSkillItem {
-        try await postJSON("acp_save_agent_skill", AgentSkillSaveBody(agentType: agentType, scope: scope, skillId: skillId, content: content, workspacePath: workspacePath, layout: layout))
+    func saveAgentSkill(_ body: AgentSkillSaveBody) async throws -> AgentSkillItem {
+        try await postJSON("acp_save_agent_skill", body)
     }
 
-    func deleteAgentSkill(agentType: AgentType, scope: AgentSkillScope, skillId: String, workspacePath: String? = nil) async throws {
-        _ = try await send("acp_delete_agent_skill", body: AgentSkillDeleteBody(agentType: agentType, scope: scope, skillId: skillId, workspacePath: workspacePath))
+    /// The delete (or, with `preflight`, its plan). A pre-0.46 server answers
+    /// `null`; read as nil.
+    func deleteAgentSkill(_ body: AgentSkillDeleteBody) async throws -> SkillDeletePlan? {
+        let data = try await send("acp_delete_agent_skill", body: body)
+        if Self.isJSONNull(data) { return nil }
+        do { return try CodegJSON.decoder.decode(SkillDeletePlan.self, from: data) }
+        catch { throw APIError.decoding(String(describing: error)) }
     }
 
     // MARK: - Experts (built-in expert skills)
     // (`builtInExperts()` for `experts_list` lives in CodegClient.swift.)
 
-    func expertInstallStatus(expertId: String) async throws -> [ExpertInstallStatus] {
-        try await postJSON("experts_get_install_status", ExpertIdBody(expertId: expertId))
-    }
+    // (`expertsAllInstallStatuses()` for the bulk status snapshot lives there
+    // too.)
 
-    @discardableResult
-    func expertLink(expertId: String, agentType: AgentType) async throws -> ExpertInstallStatus {
-        try await postJSON("experts_link_to_agent", ExpertAgentBody(expertId: expertId, agentType: agentType))
-    }
-
-    func expertUnlink(expertId: String, agentType: AgentType) async throws {
-        _ = try await send("experts_unlink_from_agent", body: ExpertAgentBody(expertId: expertId, agentType: agentType))
+    /// Link / unlink experts in one batch (`experts_apply_links`): one result
+    /// per op, in order; a failed op doesn't stop the rest. Re-read the status
+    /// snapshot afterwards — an op on a shared skills folder changes other
+    /// agents' rows too.
+    func expertsApplyLinks(_ ops: [ExpertLinkOp]) async throws -> [ExpertLinkOpResult] {
+        try await postJSON("experts_apply_links", ExpertApplyLinksBody(ops: ops))
     }
 
     func expertContent(expertId: String) async throws -> String {
         try await postJSON("experts_read_content", ExpertIdBody(expertId: expertId))
     }
 
-    // MARK: - MCP
+    // MARK: - MCP (the engine, codeg ≥ 0.46)
 
-    func mcpScanLocal() async throws -> LocalMcpScan {
-        try await postJSON("mcp_scan_local", EmptyBody())
+    /// Every agent's MCP servers, one row per agent, never merged.
+    func mcpInventory() async throws -> McpInventory {
+        try await postJSON("mcp_inventory", EmptyBody())
     }
 
-    @discardableResult
-    func mcpUpsertLocalServer(serverId: String, spec: JSONValue, apps: [McpAppType]) async throws -> LocalMcpServer {
-        try await postJSON("mcp_upsert_local_server", McpUpsertBody(serverId: serverId, spec: spec, apps: apps))
+    /// Preflight or write `ops`. Business failures (changed elsewhere, busy,
+    /// invalid, a failed write) come back as a 200 with their `outcome`.
+    func mcpApply(_ body: McpApplyBody) async throws -> McpApplyResult {
+        try await postJSON("mcp_apply", body)
     }
 
-    func mcpRemoveServer(serverId: String, apps: [McpAppType]? = nil) async throws {
-        _ = try await send("mcp_remove_server", body: McpRemoveBody(serverId: serverId, apps: apps))
+    /// What a pasted configuration names. Writes nothing.
+    func mcpParseSnippet(_ text: String) async throws -> McpSnippet {
+        try await postJSON("mcp_parse_snippet", McpParseSnippetBody(text: text))
     }
 
     // MARK: - General settings (feedback / ask-question)
@@ -151,11 +171,12 @@ extension CodegClient {
         try await postJSON("acp_preflight", AgentPreflightBody(agentType: agentType, forceRefresh: forceRefresh), session: Self.probeSession)
     }
 
-    /// Replaces the agent's enabled flag, full env map, and model-provider link in
-    /// one call. Returns how many running sessions still hold the old config.
+    /// Replaces the agent's enabled flag, full env map, and model-provider
+    /// binding (the whole triple — see `UpdateAgentEnvBody`) in one call.
+    /// Returns how many running sessions still hold the old config.
     @discardableResult
-    func updateAgentEnv(agentType: AgentType, enabled: Bool, env: [String: String], modelProviderId: Int?) async throws -> Int {
-        try await postJSON("acp_update_agent_env", UpdateAgentEnvBody(agentType: agentType, enabled: enabled, env: env, modelProviderId: modelProviderId))
+    func updateAgentEnv(_ body: UpdateAgentEnvBody) async throws -> Int {
+        try await postJSON("acp_update_agent_env", body)
     }
 
     func reorderAgents(_ agentTypes: [AgentType]) async throws {
@@ -187,10 +208,14 @@ extension CodegClient {
     /// The model ids a provider lists, asked the way the agent's SDK would ask
     /// (`protocol`: `openai` / `anthropic` / `gemini`).
     func listProviderModels(protocol proto: String, baseUrl: String, apiKey: String) async throws -> [String] {
-        let body = ListProviderModelsBody(params: .init(
-            protocol: proto, baseUrl: baseUrl, keySource: .init(apiKey: apiKey)))
-        let list: ProviderModelList = try await postJSON("list_provider_models", body)
-        return list.models.map(\.id)
+        try await listProviderModels(ListProviderModelsBody(params: .init(
+            protocol: proto, baseUrl: baseUrl, keySource: .inline(apiKey: apiKey)))).models.map(\.id)
+    }
+
+    /// `list_provider_models` with any key source (a saved provider's key, on
+    /// an edit).
+    func listProviderModels(_ body: ListProviderModelsBody) async throws -> ProviderModelList {
+        try await postJSON("list_provider_models", body)
     }
 
     /// Probe `cursor-agent status` for the Cursor panel's auth card. `apiKey` is

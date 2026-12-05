@@ -17,9 +17,13 @@ struct SessionDetailView: View {
     /// Open a new draft session (used when the branch switcher resolves a branch
     /// to another worktree folder). `nil` where the host can't navigate.
     let onOpenSession: ((NewSessionRequest) -> Void)?
+    /// The to-do this conversation was opened from (it drives it), if any.
+    private var drivingTaskID: Int?
 
     @StateObject private var model: SessionDetailViewModel
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var taskCapabilities: ServerCapabilities?
+    @EnvironmentObject private var taskStore: WorkTaskStore?
     @State private var showRename = false
     @State private var renameText = ""
     /// One presentation slot for the screen's five sheets.
@@ -29,6 +33,8 @@ struct SessionDetailView: View {
     /// `docs/ios16-compat.md` §3.
     @State private var sheet: SheetRoute?
     @State private var showDeleteConfirm = false
+    /// "…" → Convert to normal conversation, asking first.
+    @State private var showConvertAsk = false
     /// What the project-trust sheet is showing, captured when it opens.
     /// The message navigator ("…" → Messages).
     /// The conversation whose tags are being edited ("…" → Tags…), as it
@@ -38,9 +44,11 @@ struct SessionDetailView: View {
     @StateObject private var tagDefinitions = TagDefinitionsModel()
 
     init(server: ServerProfile, client: CodegClient, conversationID: Int,
+         drivingTaskID: Int? = nil,
          onOpenSession: ((NewSessionRequest) -> Void)? = nil) {
         self.server = server
         self.client = client
+        self.drivingTaskID = drivingTaskID
         self.onOpenSession = onOpenSession
         _model = StateObject(wrappedValue: SessionDetailViewModel(client: client, conversationID: conversationID))
     }
@@ -94,7 +102,21 @@ struct SessionDetailView: View {
     private var navTitle: Text {
         if let t = model.summary?.trimmedTitle { return Text(verbatim: t) }
         if model.summary != nil { return Text("Untitled session") }
+        if model.isAskDraft { return Text("New question") }
         return model.isNewSession ? Text("New Task") : Text("Session")
+    }
+
+    /// The line under the title: what the agent waits on the user for — in
+    /// view even when its card is scrolled out of mind — else that this is an
+    /// ask conversation.
+    private var headerSubtitle: TitleSubtitle? {
+        if let kind = model.awaitingKind {
+            return TitleSubtitle(text: Text(kind.label), icon: "hand.raised.fill", tint: Theme.awaiting)
+        }
+        if model.summary?.isAsk == true || model.isAskDraft {
+            return TitleSubtitle(text: Text("Ask conversation"), icon: "questionmark.bubble", tint: Theme.textSecondary)
+        }
+        return nil
     }
 
     /// The chips under the title: the conversation's tags and branch, resolved
@@ -111,6 +133,16 @@ struct SessionDetailView: View {
         "\(client.baseURL.absoluteString)|\(client.token)"
     }
 
+    /// The principal title with the conversation's tag chips beneath it.
+    private var titleWithTagsHeader: some View {
+        TitleWithTagsHeader(
+            title: navTitle,
+            subtitle: headerSubtitle,
+            tags: headerTags,
+            onEditTags: model.canEditTags ? { if let summary = model.summary { sheet = .tagging(summary) } } : nil
+        )
+    }
+
     var body: some View {
         ZStack {
             CodegBackground()
@@ -118,20 +150,21 @@ struct SessionDetailView: View {
         }
         .navigationTitle(navTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let drivingTaskID { TaskDrivenStrip(taskID: drivingTaskID) }
+        }
         .toolbar {
             // A tagged conversation's title carries its chips beneath it (web
             // `ConversationHeaderTags`); an untagged one keeps the system title.
-            if !headerTags.isEmpty {
-                ToolbarItem(placement: .principal) {
-                    TitleWithTagsHeader(
-                        title: navTitle,
-                        tags: headerTags,
-                        onEditTags: model.canEditTags ? { if let c = model.summary { sheet = .tagging(c) } } : nil
-                    )
+            if !headerTags.isEmpty || headerSubtitle != nil {
+                // iOS 26 draws a shared glass plate behind toolbar items; the
+                // chips sit on the bare bar. Earlier systems have no plate.
+                if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .principal) { titleWithTagsHeader }
+                        .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .principal) { titleWithTagsHeader }
                 }
-                // iOS 26 lets a toolbar item drop the shared glass background
-                // (`.sharedBackgroundVisibility(.hidden)`); on 16 it keeps the
-                // default, which is purely cosmetic.
             }
             // The agent avatar (formerly in the compose bar) sits to the right of
             // the title. Shown once loaded; for an editable draft its sheet also
@@ -147,7 +180,9 @@ struct SessionDetailView: View {
                             availableAgents: model.availableAgents,
                             selectedAgent: model.agentTypeForUI,
                             onSelectAgent: { model.selectAgent($0) },
-                            availableFolders: model.availableFolders,
+                            // An ask runs where the conversation it asks from does.
+                            availableFolders: model.isAskDraft ? (model.folder.map { [$0] } ?? [])
+                                                               : model.availableFolders,
                             selectedFolder: model.folder,
                             onSelectFolder: { model.selectFolder($0) }
                         ) : nil,
@@ -181,8 +216,9 @@ struct SessionDetailView: View {
                             onShowDetails: { sheet = .details },
                             onDelete: { showDeleteConfirm = true },
                             onShowMessages: { sheet = .messages },
-                            onEditTags: { if let c = model.summary { sheet = .tagging(c) } },
-                            onMove: { if let c = model.summary { sheet = .moving(c) } }
+                            onEditTags: { if let summary = model.summary { sheet = .tagging(summary) } },
+                            onMove: { if let summary = model.summary { sheet = .moving(summary) } },
+                            onConvertAsk: { showConvertAsk = true }
                         )
                     }
                 }
@@ -203,6 +239,13 @@ struct SessionDetailView: View {
         } message: {
             Text("“\(model.summary?.displayTitle ?? "This session")” will be permanently deleted. This can't be undone.")
         }
+        .alert("Convert to a normal conversation?", isPresented: $showConvertAsk) {
+            Button("Cancel", role: .cancel) { }
+            Button("Convert") { Task { await model.convertAskToRegular() } }
+        } message: {
+            Text("“\(model.summary?.displayTitle ?? "This conversation")” will be unlinked from the conversation it was asked from and listed as a normal conversation. This can't be undone.")
+        }
+        .closesOnServerIdentityChange($showConvertAsk)
         // The picker's writes land after it closes too: keep the row's tags
         // current, so reopening it starts from what the server now holds.
         .onReceive(NotificationCenter.default.publisher(for: .conversationTagsDidChange)) { note in
@@ -242,6 +285,12 @@ struct SessionDetailView: View {
         .richBlockViewers()
         // "Fork from here" for the replies' footers, and its confirmation.
         .modifier(ReplyForkChrome(model: model))
+        // "Edit message" and "Ask about this", their sheets, and the
+        // conversation links an ask's mention makes.
+        .modifier(EditAndAskChrome(model: model, onOpenSession: onOpenSession))
+        // "Create to-do from message" for the messages' menus and the
+        // replies' footers, and the to-do editor it opens over the conversation.
+        .modifier(TaskFromMessageChrome(capabilities: taskCapabilities, store: taskStore, folderID: { [model] in model.folder?.id }))
         // `onAppear`/`onDisappear` are the lifetime pair: both run synchronously
         // and only when the view really appears/disappears — including when this
         // screen pushes another route over itself, which keeps the same `@State`
@@ -506,8 +555,24 @@ struct SessionDetailView: View {
                         onUseSuggestion: { model.usePromptSuggestion() },
                         suggestions: model.composer
                     )
-                    // A fork re-points the session under the composer.
-                    .disabled(model.isForking)
+                    // A fork re-points the session under the composer; an
+                    // ask's parked question is being looked for.
+                    .disabled(model.isForking || model.isRecoveringAsk)
+                    .overlay(alignment: .top) {
+                        if model.isRecoveringAsk {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.mini)
+                                Text("Checking whether your question was sent…")
+                                    .font(.caption2)
+                                    .foregroundStyle(Theme.textSecondary)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .codegGlassEffect(in: Capsule())
+                            .offset(y: -26)
+                            .transition(.opacity)
+                        }
+                    }
                 }
             }
             .animation(.snappy(duration: 0.24), value: model.isPinnedToBottom)
@@ -523,7 +588,7 @@ struct SessionDetailView: View {
 /// after any tag edit. Its own modifier: the screen's chain is already as
 /// long as the type checker takes in one expression.
 private struct TagDefinitionsLoader: ViewModifier {
-    let definitions: TagDefinitionsModel
+    @ObservedObject var definitions: TagDefinitionsModel
     let client: CodegClient
     let source: String
 
@@ -541,8 +606,16 @@ private struct TagDefinitionsLoader: ViewModifier {
 /// phone's bar has no room beside it). The branch first, then as many tags as
 /// fit — three, two, one — and the rest as "+N". Tapping the chips opens the
 /// tag picker, as the web header's do.
+/// A line under the nav-bar title.
+private struct TitleSubtitle {
+    let text: Text
+    let icon: String
+    let tint: Color
+}
+
 private struct TitleWithTagsHeader: View {
     let title: Text
+    var subtitle: TitleSubtitle? = nil
     let tags: RowTags
     /// Nil where the tags can't be edited from here.
     let onEditTags: (() -> Void)?
@@ -554,7 +627,17 @@ private struct TitleWithTagsHeader: View {
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            if let onEditTags {
+            if let subtitle {
+                Label { subtitle.text } icon: { Image(systemName: subtitle.icon) }
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(subtitle.tint)
+                    .lineLimit(1)
+                    .accessibilityElement(children: .combine)
+            }
+            if tags.isEmpty {
+                EmptyView()
+            } else if let onEditTags {
                 Button(action: onEditTags) { chips }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text("Edit tags"))
@@ -649,6 +732,7 @@ private struct NewSessionHeaderCard: View {
 /// just after the agent avatar once the conversation is server-linked.
 private struct SessionActionsMenu: View {
     @ObservedObject var model: SessionDetailViewModel
+    @EnvironmentObject private var capabilities: ServerCapabilities?
     let onRename: () -> Void
     let onShowDetails: () -> Void
     let onDelete: () -> Void
@@ -658,6 +742,8 @@ private struct SessionActionsMenu: View {
     var onEditTags: () -> Void = {}
     /// Opens "Move to…".
     var onMove: () -> Void = {}
+    /// Asks before converting an ask to a normal conversation.
+    var onConvertAsk: () -> Void = {}
 
     var body: some View {
         Menu {
@@ -704,6 +790,13 @@ private struct SessionActionsMenu: View {
                 }
                 .disabled(!model.canMoveNow)
             }
+            // An ask conversation; closed in place by the server's 501.
+            if model.canConvertAsk, capabilities?.shows(.askConversations) == true {
+                Button(action: onConvertAsk) {
+                    Label("Convert to normal conversation", systemImage: "arrow.up.right.square")
+                }
+                .disabled(model.isConvertingAsk)
+            }
             Divider()
             Button(role: .destructive, action: onDelete) {
                 Label("Delete", systemImage: "trash")
@@ -726,7 +819,12 @@ private struct SessionDetailsSheet: View {
     let summary: ConversationSummary
     let stats: SessionStats?
     let folder: FolderDetail?
+    let client: CodegClient
+    /// List the asks filed under this conversation (not from an ask or a
+    /// sub-session).
+    var showsAsks = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openCodegConversation) private var openConversation
 
     var body: some View {
         NavigationStack {
@@ -734,6 +832,12 @@ private struct SessionDetailsSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     SessionHeaderView(summary: summary, stats: stats)
                     metadata
+                    if showsAsks, let openConversation {
+                        AskConversationsSection(client: client, conversationID: summary.id) { id in
+                            dismiss()
+                            openConversation(id)
+                        }
+                    }
                 }
                 .padding(16)
             }

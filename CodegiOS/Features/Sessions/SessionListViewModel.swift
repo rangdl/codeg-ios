@@ -13,7 +13,7 @@ final class SessionListViewModel: ObservableObject {
     /// HTTP client for the current server. Swappable: if the selected server is
     /// edited in place (same identity, new URL/token), the view feeds in a fresh
     /// client via `reload(client:)` so subsequent fetches hit the new endpoint.
-    private var client: CodegClient
+    @Published private var client: CodegClient
 
     /// The full folder set (`list_all_folder_details`); used only for the by-id
     /// `folderNames` label lookup (so a worktree/chat folder id still resolves).
@@ -23,14 +23,14 @@ final class SessionListViewModel: ObservableObject {
     @Published private(set) var openFolders: [FolderDetail] = []
     /// Whether `openFolders` has loaded at least once (see `displaySource`): until
     /// then the groups fall back to the full set; after, an empty result is honored.
-    private var openFoldersLoaded = false
+    @Published private var openFoldersLoaded = false
     /// Full, unfiltered conversation list as returned by the server. Grouping /
     /// search ordering is applied at the derived-data accessors below.
     @Published private(set) var conversations: [ConversationSummary] = []
 
     /// Every tag this server has, for the rows' chips and the filter. A server
     /// without tags (or a failed read) only goes without chips.
-    private(set) var tags: [ConversationTag] = [] {
+    @Published private(set) var tags: [ConversationTag] = [] {
         didSet { tagsByID = Dictionary(tags.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
     }
     @Published private(set) var tagsByID: [Int: ConversationTag] = [:]
@@ -39,7 +39,7 @@ final class SessionListViewModel: ObservableObject {
     /// since — ``activeFilter`` is what applies.
     @Published private(set) var tagFilter: TagFilter = .none
     /// The server profile the filter is saved under.
-    private var tagFilterServer: String?
+    @Published private var tagFilterServer: String?
 
     /// `true` while the initial full-screen load is in flight (drives the
     /// loader vs. list decision). Refreshes do NOT set this — they keep the
@@ -53,13 +53,13 @@ final class SessionListViewModel: ObservableObject {
     @Published private(set) var notice: String?
 
     /// Monotonic token so a slow fetch can't clobber a newer one's results.
-    private var fetchGeneration = 0
+    @Published private var fetchGeneration = 0
 
     /// Consecutive fetches where *both* endpoints failed (after retries). Debounces
     /// the error banner: while rows are already on screen, a lone failed refresh is
     /// swallowed (stale rows stay) and the banner appears only once the outage
     /// persists — see `failuresBeforeAlerting`.
-    private var consecutiveFailures = 0
+    @Published private var consecutiveFailures = 0
     /// How many back-to-back full failures before the banner shows over existing
     /// rows. The first miss is hidden; the second surfaces it.
     private static let failuresBeforeAlerting = 2
@@ -92,7 +92,12 @@ final class SessionListViewModel: ObservableObject {
     /// The folder set the groups derive from: the open set normally, the FULL set
     /// as a fallback when only the open-folders endpoint failed — so groups degrade
     /// to showing everything rather than dumping every chat into "Other".
-    private var displaySource: [FolderDetail] { openFoldersLoaded ? openFolders : folders }
+    /// The fallback leaves out the folders the open set never has (chat
+    /// scratch folders, the personal assistant's), so they can't flash in as
+    /// groups — empty ones, once the assistant's work is filtered out.
+    private var displaySource: [FolderDetail] {
+        openFoldersLoaded ? openFolders : folders.filter { $0.kind.isUserFolder }
+    }
 
     /// Worktree-child folder id → root id over `displaySource`. Computed so it
     /// always tracks the rendered set (never stale vs `conversations`).
@@ -370,7 +375,7 @@ final class SessionListViewModel: ObservableObject {
 
     /// Identity of the endpoint the current data was loaded from, so a `.task`
     /// re-invocation with an unchanged endpoint doesn't needlessly wipe the list.
-    private var loadedEndpoint: String?
+    @Published private var loadedEndpoint: String?
 
     /// (Re)load against a possibly-new client. Called from `.task(id:)` keyed on
     /// the server + endpoint, so when the selected server is edited in place
@@ -403,7 +408,7 @@ final class SessionListViewModel: ObservableObject {
     }
 
     /// When a fetch last brought the list in.
-    private var lastFetchedAt: Date?
+    @Published private var lastFetchedAt: Date?
     /// How old the list may be when its tab comes back before it is read again.
     static let reappearRefetchAge: TimeInterval = 30
 

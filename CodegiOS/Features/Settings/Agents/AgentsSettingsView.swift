@@ -9,6 +9,8 @@ struct AgentsSettingsView: View {
     @StateObject private var model: AgentsSettingsModel
     @State private var pushedAgentType: AgentType?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @EnvironmentObject private var capabilities: ServerCapabilities?
+    @EnvironmentObject private var events: ServerEventHub?
 
     init(client: CodegClient?) {
         self.client = client
@@ -31,7 +33,11 @@ struct AgentsSettingsView: View {
         }
         .overlay(alignment: .bottom) { toastView }
         .animation(.snappy(duration: 0.25), value: model.toast)
-        .task { await model.load() }
+        .task {
+            model.capabilities = capabilities
+            model.events = events
+            await model.load()
+        }
     }
 
     @ViewBuilder
@@ -47,6 +53,14 @@ struct AgentsSettingsView: View {
             }
         } else {
             List {
+                if let failure = model.toggleFailure {
+                    ToggleFailureCard(failure: failure,
+                                      open: { pushedAgentType = failure.agentType; model.toggleFailure = nil },
+                                      dismiss: { model.toggleFailure = nil })
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 4, leading: Theme.Layout.screenHMargin, bottom: 8, trailing: Theme.Layout.screenHMargin))
+                }
                 if let error = model.refreshError {
                     RefreshErrorBanner(
                         message: error,
@@ -184,5 +198,37 @@ struct AgentStatusPill: View {
             .padding(.vertical, 2)
             .background(tint.opacity(0.14), in: Capsule())
             .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+/// An enable switch the server refused: its words, and — for a stored format
+/// the provider no longer serves — where to fix it (plan U4).
+private struct ToggleFailureCard: View {
+    let failure: ToggleFailure
+    let open: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: failure.message)
+                .font(.caption).foregroundStyle(Theme.danger)
+                .fixedSize(horizontal: false, vertical: true)
+            if failure.staleBinding {
+                Text("The model provider bound to this agent no longer serves the format it stores. Open the agent and save it again: its page shows the format it would talk now.")
+                    .font(.caption).foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 16) {
+                if failure.staleBinding {
+                    Button("Open Agent", action: open).font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
+                }
+                Button("Dismiss", action: dismiss).font(.caption.weight(.semibold)).foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: 0)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.danger.opacity(0.10), in: RoundedRectangle(cornerRadius: Theme.Radius.md))
     }
 }

@@ -32,7 +32,9 @@ final class SessionDetailViewModel: ObservableObject {
 
     /// The bound conversation id — fixed for an existing conversation; nil for
     /// a new task until the server links one.
-    @Published private(set) var conversationID: Int?
+    private(set) var conversationID: Int? {
+        didSet { if conversationID != oldValue { syncAttention() } }
+    }
     /// The new-task payload (nil when opened on an existing conversation).
     @Published private(set) var newRequest: NewSessionRequest?
 
@@ -73,7 +75,7 @@ final class SessionDetailViewModel: ObservableObject {
     /// The `didSet` bumps `turnsVersion` on every mutation (assignment or append)
     /// so the transcript can detect a real persisted change cheaply. `@Observable`
     /// preserves the observer (same pattern as `AppModel.selectedServerID`).
-    private(set) var turns: [MessageTurn] = [] {
+    @Published private(set) var turns: [MessageTurn] = [] {
         didSet { turnsVersion &+= 1 }
     }
     /// Monotonic version of `turns`, bumped on every mutation. A content-free
@@ -83,13 +85,13 @@ final class SessionDetailViewModel: ObservableObject {
     @Published private(set) var turnsVersion = 0
     /// Claude's out-of-turn turns, shown as its transcript watcher reads them
     /// and retired once a detail read covers them (``BackgroundOverlays``).
-    private(set) var backgroundTurns: [BackgroundOverlayEntry] = [] {
+    @Published private(set) var backgroundTurns: [BackgroundOverlayEntry] = [] {
         didSet { backgroundTurnsVersion &+= 1 }
     }
     /// Bumped on every overlay change, for the transcript's memo key.
     @Published private(set) var backgroundTurnsVersion = 0
     /// The agent session the overlay's turns were read from.
-    private var overlaySessionID: String?
+    @Published private var overlaySessionID: String?
 
     // MARK: Transcript window
     //
@@ -153,14 +155,14 @@ final class SessionDetailViewModel: ObservableObject {
     /// longer where the next round lands on the server. Nil while every loaded
     /// turn is the server's; cleared by every wholesale adoption, which the
     /// settled re-read (`scheduleFoldedResync`) brings about.
-    private var localRoundsFrom: Int?
+    @Published private var localRoundsFrom: Int?
     /// The closing words of the latest folded reply (nil when it had no prose)
     /// — what the settled re-read looks for before it takes the server's copy.
-    private var foldedEvidence: String?
+    @Published private var foldedEvidence: String?
     /// The settled re-read of folded rounds (`scheduleFoldedResync`). Owned
     /// here, bound to the lifetime it was asked in, and cancelled by whatever
     /// takes the transcript over: a turn stream opening, a fork, teardown.
-    private var foldedResyncTask: Task<Void, Never>?
+    @Published private var foldedResyncTask: Task<Void, Never>?
 
     /// Where the round about to be reconciled begins (see `ReplyReconcile`).
     /// Read before anything of that round is folded in.
@@ -191,12 +193,78 @@ final class SessionDetailViewModel: ObservableObject {
     /// The last fork's sibling row (the untouched original), for the banner
     /// that offers to open it.
     @Published private(set) var forkOutcome: ForkOutcome?
-    private var forkTask: Task<Void, Never>?
+    @Published private var forkTask: Task<Void, Never>?
     /// Bumped when the transcript was replaced by a SHORTER history than the
     /// one the transcript view was showing — which its own reveal window, an
     /// index into `turns`, cannot follow on its own (it would point past the
     /// end and show nothing).
     @Published private(set) var transcriptResetTick = 0
+
+    // MARK: Edit and resend
+
+    /// The latest word on `_session/rewind`, and which connection gave it:
+    /// the turn stream's or the idle watch's attach snapshot, or a
+    /// `rewind_supported` event. Cleared when that socket drops (a reconnect
+    /// may land on another server at the same address) and on teardown; the
+    /// next attach restates it. Only this decides whether an edit is offered
+    /// and whether `rewind` goes out (plan §2.1) — never the version.
+    @Published private(set) var rewindReading: RewindReading?
+    /// An edit is on its way (from its checks to the server's answer).
+    @Published private(set) var isEditing = false
+    /// The editor's draft (``EditDraft``): kept here so the sheet finds it
+    /// again, and so an edit whose answer was lost holds its place until its
+    /// echo or a check settles it.
+    @Published private(set) var editDraft: EditDraft?
+private var editSettleTask: Task<Void, Never>?
+    /// The connection an edit with a lost answer went to.
+private var uncertainEditConnection: String?
+    /// A prompt of this screen whose answer was lost, and where its text went
+    /// back to — its echo admits it, and takes the text back out.
+private var lastUncertainPrompt: PromptAdmission.LostPrompt?
+private var lostPromptTask: Task<Void, Never>?
+    /// The send in flight's own payload — what an ask's recovery saves when
+    /// the screen goes mid-send (the user may have revised the question).
+private var sendPayload: (text: String, attachments: [Attachment])?
+    /// The user stopped the send in flight before its prompt went out.
+private var sendStopped = false
+
+    // MARK: Ask questions
+
+    /// The ask conversation whose parked first question this screen holds
+    /// (``PendingAskStore``).
+private var claimedAsk: Int?
+    /// A parked ask question put back into the composer, as one unit.
+private var restoredAsk: (unit: PromptAdmission.RestoredDraft, fromAttempt: String?)?
+    /// Reopening an ask with a parked question: whether it went in is being
+    /// looked up (older history may be paged). The composer waits — anything
+    /// typed meanwhile would race the question coming back.
+    @Published private(set) var isRecoveringAsk = false
+    /// Asks whose parked question this screen already recovered. Recovery
+    /// runs once per screen: coming back (from a pushed screen) re-takes the
+    /// claim, but puts nothing back or sends nothing again.
+private var recoveredAsks: Set<Int> = []
+    /// The store revision of the parked question this screen last saw (read
+    /// or wrote), and its composer then — what a return compares against.
+private var askSeen: (revision: Int, composer: PendingAsk.Payload)?
+
+    /// The composer as a question payload (wire text).
+    private var composerPayload: PendingAsk.Payload {
+        .init(text: composer.encode(draft).trimmingCharacters(in: .whitespacesAndNewlines), attachments: attachments)
+    }
+    /// The selection an ask was set up with, for every connect this screen
+    /// makes for it (the agent's defaults don't hold it).
+private var selectionOverride: (agent: AgentType, prefs: SelectorPrefs)?
+    /// Bumped by every send: a reattach lookup begun before one gives up.
+private var sendEpoch = 0
+
+    // MARK: Server capabilities
+
+    /// The selected server's capabilities, set by the screen. Ask
+    /// conversations are version-gated (`ServerFeature.askConversations`).
+var capabilities: ServerCapabilities?
+
+    /// This screen's entries in ``AttentionRegistry``.
+private let attentionOwner = UUID()
 
     // MARK: Message navigator
     //
@@ -206,19 +274,19 @@ final class SessionDetailViewModel: ObservableObject {
     /// The outline of the history above the window, and what it is proven
     /// against.
     @Published private(set) var outline = NavigatorOutline()
-    private var outlineTask: Task<Void, Never>?
+    @Published private var outlineTask: Task<Void, Never>?
     /// The sheet is up: an outline that lands for a window that has moved on
     /// since is fetched again only then.
-    private var navigatorOpen = false
+    @Published private var navigatorOpen = false
     /// The message whose history is being paged in for a jump.
     @Published private(set) var revealingTurnID: String?
-    private var jumpTask: Task<Void, Never>?
+    @Published private var jumpTask: Task<Void, Never>?
     /// The last jump asked of the transcript (it answers by scrolling).
     @Published private(set) var jumpRequest: TranscriptJumpRequest?
-    private var jumpToken = 0
+    @Published private var jumpToken = 0
 
     /// Optimistic user turns awaiting persistence (spliced out on re-fetch).
-    private(set) var pendingUserTurns: [MessageTurn] = [] {
+    @Published private(set) var pendingUserTurns: [MessageTurn] = [] {
         didSet { if pendingUserTurns.count > oldValue.count { pendingArrivals &+= 1 } }
     }
     /// The assistant reply currently streaming, if any.
@@ -245,7 +313,9 @@ final class SessionDetailViewModel: ObservableObject {
 
     /// A pending permission request — or ExitPlanMode — awaiting the user's
     /// choice. Rendered as a card above the compose bar; nil when none is pending.
-    @Published private(set) var pendingPermission: PendingPermission?
+    private(set) var pendingPermission: PendingPermission? {
+        didSet { syncAttention() }
+    }
     /// How this session's answered permission requests went, by tool call id,
     /// for the chips on their rows: the live `tool_approval` records and the
     /// snapshots' (`ActivityApproval.mergeToolApprovals`, which only ever adds
@@ -263,8 +333,8 @@ final class SessionDetailViewModel: ObservableObject {
     /// A goal control sent and not yet answered, by the goal's id.
     @Published private(set) var pendingGoalControl: String?
     /// The re-read of a connection's undecided goal vocabulary, and which.
-    private var goalActionsTask: Task<Void, Never>?
-    private var goalActionsConnection: String?
+    @Published private var goalActionsTask: Task<Void, Never>?
+    @Published private var goalActionsConnection: String?
     /// A move to another folder is on its way (`move(to:label:)`). Like a fork,
     /// it re-points the session: sends — and the queue — wait for it, since one
     /// going out meanwhile would connect in whichever folder it caught, and the
@@ -274,14 +344,18 @@ final class SessionDetailViewModel: ObservableObject {
     /// moves the row whatever happens here, and its answer is what tells this
     /// model to let go of the old folder's connection — a screen that comes
     /// back must not resend on it.
-    private var moveTask: Task<Void, Never>?
+    @Published private var moveTask: Task<Void, Never>?
     /// A pending `ask_user_question` awaiting the user's answers.
-    @Published private(set) var pendingQuestion: PendingQuestion?
+    private(set) var pendingQuestion: PendingQuestion? {
+        didSet { syncAttention() }
+    }
     /// A pending Grok `exit_plan_mode` awaiting approve / request-changes / abandon.
-    @Published private(set) var pendingPlanApproval: PendingPlanApproval?
+    private(set) var pendingPlanApproval: PendingPlanApproval? {
+        didSet { syncAttention() }
+    }
     /// Revision notes waiting to be sent as a follow-up prompt after a
     /// "request changes" decision (see ``answerPlanApproval(decision:feedback:)``).
-    private var pendingPlanFollowUp: String?
+    @Published private var pendingPlanFollowUp: String?
 
     @Published private(set) var summary: ConversationSummary?
     @Published private(set) var sessionStats: SessionStats?
@@ -303,7 +377,7 @@ final class SessionDetailViewModel: ObservableObject {
     /// decision to another.
     @Published private(set) var piTrust: (requestedFor: String, state: PiProjectTrustState)?
     /// Bumped whenever the probe's inputs change, retiring anything in flight.
-    private var piTrustGeneration = 0
+    @Published private var piTrustGeneration = 0
     /// Dismissed with the X — for this screen only, and NEVER a decision. An
     /// undecided project stays undecided (the safe state) and a disclosed grant
     /// returns next time, because dismissing is not acknowledging.
@@ -318,7 +392,7 @@ final class SessionDetailViewModel: ObservableObject {
     @Published private(set) var piTrustSavedNotApplied = false
     /// Surfaced only for a WRITE that failed — the read-only probe stays silent.
     @Published var piTrustError: String?
-    private var piTrustTask: Task<Void, Never>?
+    @Published private var piTrustTask: Task<Void, Never>?
 
     // MARK: - Draft new-session selection
 
@@ -358,7 +432,7 @@ final class SessionDetailViewModel: ObservableObject {
     /// authoritatively — once per connection — by the send path before it encodes
     /// an attached image.
     @Published private(set) var promptCapabilities: PromptCapabilities?
-    private var promptCapabilitiesConnection: String?
+    @Published private var promptCapabilitiesConnection: String?
 
     /// Whether to offer image attachment at all. Optimistic while unknown: the
     /// alternative is withholding the feature from every agent that accepts it
@@ -388,7 +462,7 @@ final class SessionDetailViewModel: ObservableObject {
     @Published private(set) var sessionFailures: [SessionFailureRecord] = []
     /// The connection `sessionFailures` belongs to — their ids (and so the
     /// revision watermarks) mean nothing on another one.
-    private var sessionFailuresConnection: String?
+    @Published private var sessionFailuresConnection: String?
     /// The retry the agent is making on its own right now (web
     /// `claudeApiRetry`), cleared by the next output or the turn's end.
     @Published private(set) var turnRetry: TurnRetryState?
@@ -412,18 +486,22 @@ final class SessionDetailViewModel: ObservableObject {
     /// away for a reason a retry would only hit again. The user's next send —
     /// or "send now" on the strip — resumes it.
     @Published private(set) var queueHeld = false
+    /// Queued messages whose send is in doubt (its answer was lost): each
+    /// goes out again only on its own explicit Retry — every other send, and
+    /// the queue's own flush, passes it by.
+    @Published private(set) var pausedQueueIDs: Set<UUID> = []
     /// When a message last bounced off a turn that was still running, for the
     /// flush backoff.
-    private var lastQueueBounceAt: ContinuousClock.Instant?
-    private var queueFlushTask: Task<Void, Never>?
+    @Published private var lastQueueBounceAt: ContinuousClock.Instant?
+    @Published private var queueFlushTask: Task<Void, Never>?
     /// Re-reads the row after a send found the conversation moved to another
     /// folder (see ``followMovedConversation(_:)``).
-    private var relocationTask: Task<Void, Never>?
+    @Published private var relocationTask: Task<Void, Never>?
     /// A queued row is being inserted into the running turn. It stays queued
     /// for the round-trip — it only leaves once the backend confirms — so the
     /// flush has to keep its hands off it meanwhile, or the turn's end would
     /// send the same text twice: into the ending turn AND as the next one.
-    private var queueSteerInFlight = false
+    @Published private var queueSteerInFlight = false
 
     /// The global live-feedback switch (`get_feedback_settings`), re-read each
     /// time the screen appears so a change made in Settings applies on return.
@@ -431,7 +509,7 @@ final class SessionDetailViewModel: ObservableObject {
     /// The current turn's live-feedback notes.
     @Published private(set) var feedbackNotes = FeedbackNotes()
     /// The connection the notes and channel flags below describe.
-    private var feedbackConnection: String?
+    @Published private var feedbackConnection: String?
     /// Whether this session's agent was given the `check_user_feedback` tool,
     /// and whether it takes native `_session/steering` pushes. Snapshots only
     /// ever upgrade them (they are fixed at launch); the one downgrade signal
@@ -439,15 +517,15 @@ final class SessionDetailViewModel: ObservableObject {
     @Published private(set) var feedbackToolAvailable = false
     @Published private(set) var nativeSteering = false
     /// Latched by that downgrade, so a stale snapshot can't flip it back.
-    private var steeringDowngraded = false
+    @Published private var steeringDowngraded = false
     /// The connection whose flags a turn start has already re-read.
-    private var feedbackFlagsRefreshed: String?
+    @Published private var feedbackFlagsRefreshed: String?
     /// The composer's draft is on its way into the running turn.
     @Published private(set) var isSteering = false
     /// The last turn was given up on without the server ever saying it ended
     /// (the connection was lost for good). It may well still be running, so
     /// the notes it was sent are not called unread, nor offered for resending.
-    private var turnEndUnconfirmed = false
+    @Published private var turnEndUnconfirmed = false
 
     /// Whether the notes still belong to a turn that may be running.
     var feedbackTurnRunning: Bool { isInFlight || turnEndUnconfirmed }
@@ -494,13 +572,13 @@ final class SessionDetailViewModel: ObservableObject {
 
     // MARK: - Streaming internals
 
-    private var connectionID: String?
+    @Published private var connectionID: String?
     /// Bumped whenever a resolved connection is deliberately retired (see
     /// ``resetDraftConnection()``), so one still in flight for the old target
     /// can't install itself — or be joined — afterwards. Field equality alone
     /// would call an agent A → B → A switch a match, and it isn't: the
     /// connection resolved for the first A was explicitly dropped in between.
-    private var connectionGeneration = 0
+    @Published private var connectionGeneration = 0
     /// A connection resolution in flight, with the context it was made for.
     ///
     /// Shared so two callers can never resolve independently: for a draft that
@@ -508,19 +586,19 @@ final class SessionDetailViewModel: ObservableObject {
     /// is given a session id and a fresh session has none (it is the agent that
     /// assigns one). Keyed by context so a caller never joins a resolution
     /// aimed at the agent or folder the user has since switched away from.
-    private var connectionResolution: (context: ConnectionContext, task: Task<String, Error>)?
+    @Published private var connectionResolution: (context: ConnectionContext, task: Task<String, Error>)?
     /// The conversation row THIS draft's first send created up front (via
     /// `create_conversation`). Held until the prompt is accepted; if the send is
     /// rolled back before then, this row is deleted so no empty conversation
     /// lingers on other clients and the draft's pickers re-open.
-    private var draftCreatedConversationID: Int?
-    private var stream: EventStream?
+    @Published private var draftCreatedConversationID: Int?
+    @Published private var stream: EventStream?
     /// The outer send pipeline (resolve connection → open stream → prompt).
-    private var sendTask: Task<Void, Never>?
+    @Published private var sendTask: Task<Void, Never>?
     /// The post-turn reconcile, and the re-anchor recovery it may end in. Held so
     /// `teardown` can stop it: it outlives the turn by design — retrying the
     /// server for seconds — and nothing else has a handle on it.
-    private var reconcileTask: Task<Void, Never>?
+    @Published private var reconcileTask: Task<Void, Never>?
     /// The transcript's coordinates were retired by a rewrite and have not been
     /// re-anchored yet.
     ///
@@ -529,7 +607,7 @@ final class SessionDetailViewModel: ObservableObject {
     /// reconcile over and then be rolled back before it finalizes, and then no
     /// reconcile finishes at all — leaving the window retired, which is the stall
     /// this whole path exists to end.
-    private var windowNeedsReanchor = false {
+    @Published private var windowNeedsReanchor = false {
         didSet {
             // Whoever records the obligation may not be in a position to act on
             // it — the reconcile that saw the rewrite often exits at its ownership
@@ -543,12 +621,12 @@ final class SessionDetailViewModel: ObservableObject {
     /// The standalone re-anchor recovery. Kept apart from `reconcileTask` on
     /// purpose: a drain must never cancel a reconcile, and reconciles overlap —
     /// a cancelled one unwinds long after its successor started.
-    private var reanchorTask: Task<Void, Never>?
+    @Published private var reanchorTask: Task<Void, Never>?
     /// How many post-turn reconciles are in their body. A COUNT, not a flag: a
     /// reconcile cancelled by the next turn's `finalize` still unwinds through
     /// its `defer` while its successor is running, and a flag cleared there would
     /// hand ownership to a drain that then cancels the successor mid-flight.
-    private var reconcileDepth = 0
+    @Published private var reconcileDepth = 0
     /// The screen is gone RIGHT NOW. Cancelling `reconcileTask` is not enough on
     /// its own: the cancelled reconcile still unwinds through its `defer`, which
     /// drains the re-anchor obligation — and that drain would start a NEW task,
@@ -558,14 +636,14 @@ final class SessionDetailViewModel: ObservableObject {
     /// pair — because the same model comes back when this screen pushes a route
     /// over itself. Being resettable makes it useless to anything that must not
     /// survive teardown AT ALL; for that, capture `lifecycle`.
-    private var isTornDown = false
+    @Published private var isTornDown = false
     /// Monotonic count of teardowns. Work that outlives its screen and cannot be
     /// cancelled captures this and refuses to act once it moves: unlike
     /// `isTornDown`, which a reappearance resets, a captured value is never valid
     /// again. `teardown` + a quick Back would otherwise let a task suspended
     /// before the teardown resume into the NEW lifetime, take a fresh fetch
     /// generation, and supersede the load that the user is actually waiting on.
-    private var lifecycle = 0
+    @Published private var lifecycle = 0
     /// The two transcript reads the *view* asks for: the initial/retried load,
     /// and a page of older history. Owned here — and started only through
     /// `activate()` / `retryLoad()` / `requestOlderTurns()` — because a `Task`
@@ -578,26 +656,26 @@ final class SessionDetailViewModel: ObservableObject {
     /// committing to a screen the user has left never applied to these two at
     /// all. Capturing `lifecycle` where the work is *requested* is what closes
     /// it.
-    private var loadTask: Task<Void, Never>?
+    @Published private var loadTask: Task<Void, Never>?
     /// Carries what the page came to, so paging toward a message
     /// (`loadOlderTurnsThrough`) can wait one out and read it.
-    private var olderTurnsTask: Task<OlderPageOutcome, Never>?
+    @Published private var olderTurnsTask: Task<OlderPageOutcome, Never>?
     /// The long-lived loop consuming `stream.frames`.
-    private var consumerTask: Task<Void, Never>?
+    @Published private var consumerTask: Task<Void, Never>?
     private let subscriptionID = UUID().uuidString
     /// Guards against double-finalizing a turn from racing terminal events.
-    private var isTurnActive = false
+    @Published private var isTurnActive = false
     /// Bumped every time a new stream is opened. A consumer loop captures the
     /// value at spawn and ignores its own terminal frames once superseded — so
     /// closing an old stream during a stale-connection retry can't end the turn.
-    private var streamGeneration = 0
+    @Published private var streamGeneration = 0
     /// Pending silent reconnect after a transient socket drop (see
     /// `scheduleReconnect`). Cancelled by `closeStream`.
-    private var reconnectTask: Task<Void, Never>?
+    @Published private var reconnectTask: Task<Void, Never>?
     /// Consecutive reconnect attempts with no frames since the last good one.
     /// Reset whenever the server confirms a fresh attach (a snapshot/replay
     /// frame). Past `maxStreamReconnects`, recovery gives up and reconciles.
-    private var streamReconnects = 0
+    @Published private var streamReconnects = 0
     private static let maxStreamReconnects = 6
 
     /// What the connection runs beside the turn, and the prompt it predicts
@@ -634,6 +712,16 @@ final class SessionDetailViewModel: ObservableObject {
         // The authoritative current mode/config for this conversation's live
         // session (nil when none is live). Used to load the sheet and to reconcile
         // after an apply, since the set_* routes only enqueue the change.
+        // An existing conversation keeps its own selection on codeg ≥ 0.48:
+        // the sheet neither saves its picks as defaults nor shows defaults
+        // as its values.
+        agentOptions.conversationID = { [weak self] in self?.conversationID }
+        // An ask's picks are its own (desktop parity): not the agent's defaults.
+        agentOptions.picksStayLocal = { [weak self] in self?.newRequest?.ask != nil }
+        // The sheet starts from what a connect would send.
+        agentOptions.effectivePreferences = { [weak self] agent in
+            self?.preferredSelectors(for: agent) ?? SelectorPrefsStore.prefs(for: agent)
+        }
         agentOptions.loadSnapshot = { [weak self] in
             guard let self, let id = self.conversationID else { return nil }
             let snapshot = try await self.client.sessionSnapshot(conversationId: id)
@@ -707,6 +795,13 @@ final class SessionDetailViewModel: ObservableObject {
     /// server links — so the very first reply streams like any other turn.
     convenience init(client: CodegClient, newSession request: NewSessionRequest) {
         self.init(client: client, mode: .new(request))
+        // An ask starts on the asking conversation's agent, with the passage
+        // already quoted in the composer for the question to follow.
+        if let ask = request.ask {
+            selectedAgent = ask.agentType
+            insertModel.agentType = ask.agentType
+            draft = ask.initialText
+        }
     }
 
     // MARK: - Derived
@@ -748,7 +843,7 @@ final class SessionDetailViewModel: ObservableObject {
     /// replaces `turns` with the narrower suffix and the history the user just
     /// scrolled in disappears. `loadedEnd` being prepend-invariant does not catch
     /// this; only the ordering does.
-    private var fetchGeneration = 0
+    @Published private var fetchGeneration = 0
 
     private func nextFetchGeneration() -> Int {
         fetchGeneration &+= 1
@@ -969,7 +1064,7 @@ final class SessionDetailViewModel: ObservableObject {
     // MARK: - Load
 
     /// Guards the one-time draft option load so a re-run of `.task` can't refetch.
-    private var didLoadDraftOptions = false
+    @Published private var didLoadDraftOptions = false
 
     /// The screen is on screen. Call from `.onAppear`, which — unlike `load()` —
     /// only runs when the view really is being shown.
@@ -983,6 +1078,10 @@ final class SessionDetailViewModel: ObservableObject {
     /// else would restart it.
     func activate() {
         isTornDown = false
+        // Back on screen: a list row beside it may say what this one shows.
+        syncAttention()
+        // A prompt whose answer was lost before leaving: settle it now.
+        settleLostPrompt()
         startLoad()
         scheduleReanchorIfIdle()
         loadFeedbackSetting()
@@ -1092,6 +1191,10 @@ final class SessionDetailViewModel: ObservableObject {
                 // discovery miss; the snapshot then decides what's actually running.
                 let serverSaysLive = detail.inFlightUserTurnId != nil
                     || detail.summary.status == .inProgress
+                // An ask's first question parked by a screen that left — sent
+                // now when it never went out (a send owns the connection, so
+                // the reattach below stands down).
+                if !stale { await claimParkedAsk(detail, lifetime: lifetime) }
                 await reattachIfLive(serverSaysLive: serverSaysLive, lifetime: lifetime)
             } catch {
                 // A CANCELLED load lands here too — both `teardown` and a retry
@@ -1286,7 +1389,16 @@ final class SessionDetailViewModel: ObservableObject {
         availableFolders = FolderVisibility.filterTopLevel(open)
             .sorted { $0.lastOpenedAt > $1.lastOpenedAt }
         if folder == nil {
-            folder = all.first { $0.id == preselectedFolderID } ?? availableFolders.first
+            if let ask = newRequest?.ask {
+                // Where the asking conversation's agent runs — never another
+                // folder standing in for it.
+                folder = all.first { $0.id == ask.folderID }
+                if folder == nil {
+                    notice = String(localized: "The conversation's folder is no longer available.")
+                }
+            } else {
+                folder = all.first { $0.id == preselectedFolderID } ?? availableFolders.first
+            }
         }
         currentBranch = folder?.gitBranch
         if selectedAgent == nil {
@@ -1316,7 +1428,7 @@ final class SessionDetailViewModel: ObservableObject {
     /// Change the draft's folder before the first send. The folder is the agent's
     /// working dir, so a change likewise invalidates any resolved connection.
     func selectFolder(_ newFolder: FolderDetail) {
-        guard isDraftEditable, newFolder.id != folder?.id else { return }
+        guard isDraftEditable, !isAskDraft, newFolder.id != folder?.id else { return }
         folder = newFolder
         currentBranch = newFolder.gitBranch
         resetDraftConnection()
@@ -1584,7 +1696,7 @@ final class SessionDetailViewModel: ObservableObject {
             scheduleQueueFlush()
             return
         }
-        if overrideText == nil, isInFlight || !queue.isEmpty || isForking || isReapplyingConfig || isMoving {
+        if overrideText == nil, isInFlight || queue.hasItems(except: pausedQueueIDs) || isForking || isReapplyingConfig || isMoving {
             queue.enqueue(QueuedPrompt(text: text, attachments: sending))
             draft = ""
             attachments = []
@@ -1605,16 +1717,23 @@ final class SessionDetailViewModel: ObservableObject {
         case queue(QueuedPrompt)
         /// Written by the app itself (plan revision notes): it goes next.
         case generated
+        /// An edited message, replacing a sent one (`editUserTurn`): its
+        /// sheet holds the text and hears how it went — nothing goes back
+        /// into the composer or the queue.
+        case edit(EditSend)
     }
 
-    private func startSend(text: String, attachments sending: [Attachment], origin: SendOrigin) {
-        guard !isInFlight, !isForking, !isReapplyingConfig, !isMoving else { return }
+    @discardableResult
+    private func startSend(text: String, attachments sending: [Attachment], origin: SendOrigin) -> Bool {
+        guard !isInFlight, !isForking, !isReapplyingConfig, !isMoving else { return false }
+        sendEpoch &+= 1
         // A draft (no linked summary yet) needs a folder + agent before it can
         // connect; lock the pickers the moment its first send begins.
         if summary == nil {
+            if case .edit = origin { return false }
             guard folder != nil, selectedAgent != nil else {
                 notice = "Pick a folder and agent first."
-                return
+                return false
             }
             hasStartedFirstSend = true
         }
@@ -1638,6 +1757,11 @@ final class SessionDetailViewModel: ObservableObject {
         var blocks: [ContentBlock] = []
         if !text.isEmpty { blocks.append(.text(text)) }
         blocks.append(contentsOf: sending.map { $0.optimisticBlock })
+        if case .edit(let edit) = origin {
+            // The original's images go again with the edited text.
+            blocks.append(contentsOf: edit.images.map { ContentBlock.image($0) })
+            isEditing = true
+        }
         let userTurn = MessageTurn(
             id: "pending-\(UUID().uuidString)",
             role: .user,
@@ -1671,19 +1795,26 @@ final class SessionDetailViewModel: ObservableObject {
         // 3) Run the network + streaming flow.
         sendTask?.cancel()
         let userTurnID = userTurn.id
+        sendPayload = (text, sending)
+        sendStopped = false
         sendTask = Task { [weak self] in
             await self?.runSend(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
         }
+        return true
     }
 
     private func runSend(text: String, attachments sending: [Attachment], live: LiveTurn, userTurnID: String, origin: SendOrigin) async {
+        if case .edit(let edit) = origin {
+            await runEdit(edit, text: text, live: live, userTurnID: userTurnID)
+            return
+        }
         let clientMessageID = UUID().uuidString
         live.clientMessageId = clientMessageID
         do {
             // For a brand-new draft, create the conversation row server-side BEFORE
             // prompting so every client (desktop / web) sees it immediately. No-op
             // for an existing or already-created conversation.
-            try await ensureConversationCreated(firstPromptText: text)
+            try await ensureConversationCreated(firstPromptText: text, attachments: sending)
 
             // Resolve a connection (reuse → existing live conn → fresh spawn).
             let conn = try await resolveConnection()
@@ -1702,7 +1833,7 @@ final class SessionDetailViewModel: ObservableObject {
             // returns, the server has accepted the turn — past this point a
             // failure is a *stream* failure (handled by the consumer loop), not a
             // send failure, so the optimistic turn must stay on screen.
-            try await sendPrompt(conn: conn, text: text, attachments: sending, clientMessageID: clientMessageID)
+            try await sendPrompt(conn: conn, text: text, attachments: sending, clientMessageID: clientMessageID, live: live)
             // Prompt accepted — the created conversation is now legitimately in use,
             // so it must not be rolled back by a later stream failure.
             draftCreatedConversationID = nil
@@ -1719,12 +1850,30 @@ final class SessionDetailViewModel: ObservableObject {
             // cancellation only ever lands BEFORE the prompt goes out (the
             // attach wait, the capability check), so the message would sit in
             // a placeholder that nothing sends — put it back where it came from.
-            if isTornDown { restoreUnsent(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin) }
+            if isTornDown {
+                restoreUnsent(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
+            } else if !live.promptIssued {
+                stoppedBeforeSending(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
+            }
+        } catch let uncertain as UncertainAdmission {
+            settleUncertainSend(uncertain, text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
         } catch {
             // Reaching here means the prompt was never accepted (resolve/attach/
             // prompt threw), so the optimistic user turn never made it to the
             // server. Roll it back and surface why, instead of stranding a
-            // phantom "sent" message in the transcript.
+            // phantom "sent" message in the transcript. Never on the way out:
+            // whatever failed as the screen went, its question is kept.
+            if isTornDown {
+                restoreUnsent(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
+                return
+            }
+            // Stopped before it went out, then whatever was pending (an ask's
+            // row creation) failed: the user's Stop decides — the message goes
+            // back, merged above anything typed, never dropped.
+            if sendStopped, !live.promptIssued {
+                stoppedBeforeSending(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
+                return
+            }
             rejectSend(error, text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
         }
     }
@@ -1738,7 +1887,8 @@ final class SessionDetailViewModel: ObservableObject {
                 workingDir: folder?.path,
                 sessionId: summary?.externalId,
                 preferredModeId: prefs.modeId,
-                preferredConfigValues: prefs.configValues
+                preferredConfigValues: prefs.configValues,
+                conversationId: conversationID
             )
             connectionID = conn
             try await openStream(connectionID: conn, live: live)
@@ -1747,17 +1897,31 @@ final class SessionDetailViewModel: ObservableObject {
             try Task.checkCancellation()
             isTurnActive = true
             if case .connecting = sendState { sendState = .thinking }
-            try await sendPrompt(conn: conn, text: text, attachments: sending, clientMessageID: clientMessageID)
+            try await sendPrompt(conn: conn, text: text, attachments: sending, clientMessageID: clientMessageID, live: live)
             draftCreatedConversationID = nil
             if liveTurn === live, isTurnActive { turnEndUnconfirmed = false }
         } catch is CancellationError {
-            if isTornDown { restoreUnsent(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin) }
+            if isTornDown {
+                restoreUnsent(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
+            } else if !live.promptIssued {
+                stoppedBeforeSending(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
+            }
+        } catch let uncertain as UncertainAdmission {
+            settleUncertainSend(uncertain, text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
         } catch {
             // A resume whose connection was gone before the stream could
             // attach — the second time running: the server ends a connection
             // whose `session/load` failed for good, and says why only on that
             // connection's own stream, which nothing could be listening to
             // yet. Say it the way the banner says a reported one.
+            if isTornDown {
+                restoreUnsent(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
+                return
+            }
+            if sendStopped, !live.promptIssued {
+                stoppedBeforeSending(text: text, attachments: sending, live: live, userTurnID: userTurnID, origin: origin)
+                return
+            }
             if case APIError.streamGone = error, conversationID != nil,
                !(summary?.externalId ?? "").isEmpty, sessionLoadFailure == nil {
                 sessionLoadFailure = SessionLoadFailure(
@@ -1767,13 +1931,60 @@ final class SessionDetailViewModel: ObservableObject {
         }
     }
 
+    /// The user's Stop landed before the prompt went out: nothing was sent, so
+    /// the message is theirs again — back in the composer (a queued one at
+    /// the queue's front, held) — and an ask's question is never replayed by
+    /// itself.
+    private func stoppedBeforeSending(text: String, attachments sent: [Attachment], live: LiveTurn,
+                                      userTurnID: String, origin: SendOrigin) {
+        noteAskStopped(text: text, attachments: sent)
+        switch origin {
+        case .queue(let queued):
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+            queue.requeueFront(queued)
+            queueHeld = true
+        case .edit:
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+        case .composer, .generated:
+            // Whatever was typed meanwhile stays; the stopped message goes
+            // back above it — never dropped, whatever the rollback does with
+            // the row.
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+            putBackIntoComposer(text, sent)
+        }
+    }
+
+    /// Put a message back into the composer without losing what is there:
+    /// into an empty composer as it was, otherwise above what was typed (its
+    /// images first). Returns whether the whole composer is now that message
+    /// — the only case it may count as restored (clearable by a late echo).
+    @discardableResult
+    private func putBackIntoComposer(_ text: String, _ sent: [Attachment]) -> Bool {
+        let merged = PromptAdmission.putBack(composer.restore(text), sent, into: draft, attachments)
+        draft = merged.draft
+        attachments = merged.attachments
+        return merged.whole
+    }
+
     /// Undo a send the screen's teardown stopped before the prompt went out: a
     /// queued message returns to the front of the queue (the flush resumes on
     /// `activate`), anything else to the composer.
     private func restoreUnsent(text: String, attachments sent: [Attachment], live: LiveTurn, userTurnID: String, origin: SendOrigin) {
+        // An ask's question outlives this screen (it is parked, the row kept):
+        // reopening the ask brings it back, or sends it.
+        if parkClaimedAsk(text: text, attachments: sent, issued: live.promptIssued) {
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+            return
+        }
         if case .queue(let queued) = origin {
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
             queue.requeueFront(queued)
+            // It may have gone in: paused until it is settled (its echo, the
+            // connection, or the transcript — on return) or retried by hand.
+            if live.promptIssued { pausedQueueIDs.insert(queued.id) }
+        } else if case .edit = origin {
+            // The sheet still holds the text.
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
         } else {
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: text, restoringAttachments: sent)
         }
@@ -1795,6 +2006,11 @@ final class SessionDetailViewModel: ObservableObject {
         switch origin {
         case .queue(let queued): prompt = queued
         case .composer, .generated: prompt = QueuedPrompt(text: text, attachments: sent)
+        case .edit:
+            // Never reached (`runEdit` settles its own failures); the sheet
+            // keeps the text either way.
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+            return
         }
         if case APIError.turnInProgress = error {
             discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
@@ -1974,7 +2190,7 @@ final class SessionDetailViewModel: ObservableObject {
     /// One message at a time: the send it starts makes the screen busy again,
     /// and the next flush waits for that turn's own end.
     private func scheduleQueueFlush() {
-        guard !queue.isEmpty, !queueHeld, queueFlushTask == nil, !isTornDown else { return }
+        guard queue.hasItems(except: pausedQueueIDs), !queueHeld, queueFlushTask == nil, !isTornDown else { return }
         let delay = MessageQueue.flushDelay(sinceBounce: lastQueueBounceAt.map { ContinuousClock.now - $0 })
         queueFlushTask = Task { [weak self] in
             // A turn-end commit settles first, even with no backoff to wait out.
@@ -1991,7 +2207,7 @@ final class SessionDetailViewModel: ObservableObject {
         guard !isTornDown, !queueHeld, !queueSteerInFlight, !isInFlight, !isForking, !isReapplyingConfig, !isMoving,
               summary != nil || newRequest != nil else { return }
         if summary == nil, folder == nil || selectedAgent == nil { return }
-        guard let head = queue.dequeue() else { return }
+        guard let head = queue.dequeue(skipping: pausedQueueIDs) else { return }
         startSend(text: head.text, attachments: head.attachments, origin: .queue(head))
     }
 
@@ -2003,13 +2219,24 @@ final class SessionDetailViewModel: ObservableObject {
 
     func removeQueued(_ id: UUID) {
         queue.remove(id)
+        pausedQueueIDs.remove(id)
         if queue.isEmpty { queueHeld = false }
+    }
+
+    /// Retry a queued message whose send was in doubt — the user's call: it
+    /// goes next.
+    func retryQueued(_ id: UUID) {
+        guard pausedQueueIDs.remove(id) != nil else { return }
+        queue.moveToFront(id)
+        queueHeld = false
+        scheduleQueueFlush()
     }
 
     /// Take a queued message back into the composer to rework it. Appended
     /// after whatever is being typed, so nothing in the composer is lost.
     func editQueued(_ id: UUID) {
         guard let item = queue.remove(id) else { return }
+        pausedQueueIDs.remove(id)
         if queue.isEmpty { queueHeld = false }
         let current = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         // Queued text is in its wire form; its mention links read as tokens again.
@@ -2181,8 +2408,16 @@ final class SessionDetailViewModel: ObservableObject {
     /// The user's last-used mode/config for the active agent, sent on every
     /// `connect` so a fresh session starts with their saved selections (mirrors
     /// the web client). Empty/nil values are omitted by the request encoder.
-    private var preferredSelectors: SelectorPrefs {
-        SelectorPrefsStore.prefs(for: agentTypeForUI)
+    private var preferredSelectors: SelectorPrefs { preferredSelectors(for: agentTypeForUI) }
+
+    /// What a connection for `agent` asks for: the agent's saved defaults —
+    /// or, for an ask, the selection it was set up with — with this draft's
+    /// own picks on top. Every connect carries it, a fresh one after a
+    /// restart included, so an ask set to Plan never runs in another mode.
+    private func preferredSelectors(for agent: AgentType) -> SelectorPrefs {
+        let base = selectionOverride.flatMap { $0.agent == agent ? $0.prefs : nil }
+            ?? SelectorPrefsStore.prefs(for: agent)
+        return base.overlaid(with: agentOptions.localPicks[agent])
     }
 
     private func resolveConnection() async throws -> String {
@@ -2203,7 +2438,8 @@ final class SessionDetailViewModel: ObservableObject {
             workingDir: folder?.path,
             sessionId: summary?.externalId,
             preferredModeId: prefs.modeId,
-            preferredConfigValues: prefs.configValues
+            preferredConfigValues: prefs.configValues,
+            conversationId: conversationID
         )
     }
 
@@ -2298,13 +2534,14 @@ final class SessionDetailViewModel: ObservableObject {
             // the "never spawns a second one" this resolver exists to keep.
             return existing
         }
-        let prefs = SelectorPrefsStore.prefs(for: context.agentType)
+        let prefs = preferredSelectors(for: context.agentType)
         let conn = try await client.connect(
             agentType: context.agentType,
             workingDir: context.workingDir,
             sessionId: context.sessionID,
             preferredModeId: prefs.modeId,
-            preferredConfigValues: prefs.configValues
+            preferredConfigValues: prefs.configValues,
+            conversationId: context.conversationID
         )
         adoptResolvedConnection(conn, for: context)
         return conn
@@ -2397,7 +2634,8 @@ final class SessionDetailViewModel: ObservableObject {
         promptCapabilities = caps
     }
 
-    private func sendPrompt(conn: String, text: String, attachments sending: [Attachment], clientMessageID: String) async throws {
+    private func sendPrompt(conn: String, text: String, attachments sending: [Attachment], clientMessageID: String,
+                            live: LiveTurn) async throws {
         // Text first, then images — matches the web client's block order.
         var blocks: [PromptInputBlock] = []
         if !text.isEmpty { blocks.append(.text(text)) }
@@ -2410,16 +2648,27 @@ final class SessionDetailViewModel: ObservableObject {
             // nothing listening; `runSend` treats this throw as the no-op it is.
             try Task.checkCancellation()
         }
-        // A new task sends a nil conversationId + the target folderId; the
-        // server creates the conversation and announces it via
-        // `conversation_linked` on the stream.
-        try await client.prompt(
-            connectionId: conn,
-            blocks: blocks,
-            folderId: summary?.folderId ?? folder?.id,
-            conversationId: conversationID,
-            clientMessageId: clientMessageID
-        )
+        // From here a failure may come after the server took it.
+        live.promptIssued = true
+        notePromptTried(clientMessageID: clientMessageID)
+        do {
+            // A new task sends a nil conversationId + the target folderId; the
+            // server creates the conversation and announces it via
+            // `conversation_linked` on the stream.
+            try await client.prompt(
+                connectionId: conn,
+                blocks: blocks,
+                folderId: summary?.folderId ?? folder?.id,
+                conversationId: conversationID,
+                clientMessageId: clientMessageID
+            )
+        } catch where PromptAdmission.isUncertain(error) {
+            // The answer was lost, not the prompt necessarily: its echo on the
+            // open stream (or the connection itself) says whether it went in.
+            guard await checkAdmission(live: live, connection: conn, clientMessageID: clientMessageID) == .admitted
+            else { throw UncertainAdmission(underlying: error) }
+        }
+        noteAdmitted(live)
     }
 
     /// Create the server-side conversation row up front for a brand-new draft's
@@ -2432,13 +2681,25 @@ final class SessionDetailViewModel: ObservableObject {
     /// No-op once a conversation exists (existing session, or a retry after the
     /// row was already created). On failure it throws into `runSend`'s `catch`,
     /// which rolls the optimistic send back.
-    private func ensureConversationCreated(firstPromptText text: String) async throws {
+    private func ensureConversationCreated(firstPromptText text: String, attachments sending: [Attachment] = []) async throws {
         guard conversationID == nil, let folderId = folder?.id, let agent = selectedAgent else { return }
-        let id = try await client.createConversation(
-            folderId: folderId,
-            agentType: agent,
-            title: Self.draftTitle(from: text)
-        )
+        let id: Int
+        if let ask = newRequest?.ask {
+            // Not cancelled by leaving the screen: an ask the server creates
+            // must be known here, so its question can be parked with it.
+            let creation = Task { [self] in
+                try await createAskConversation(ask, folderId: folderId, agent: agent,
+                                                title: Self.draftTitle(from: text))
+            }
+            id = try await creation.value
+            parkNewAsk(conversationID: id, text: text, attachments: sending, agent: agent)
+        } else {
+            id = try await client.createConversation(
+                folderId: folderId,
+                agentType: agent,
+                title: Self.draftTitle(from: text)
+            )
+        }
         conversationID = id
         draftCreatedConversationID = id
         currentBranch = folder?.gitBranch
@@ -2476,7 +2737,7 @@ final class SessionDetailViewModel: ObservableObject {
 
     /// Resolved by the consumer loop the moment the socket reports `.ready`, so
     /// `openStream` can return only after the stream is attached. Single-shot.
-    private var readyContinuation: CheckedContinuation<Void, Error>?
+    @Published private var readyContinuation: CheckedContinuation<Void, Error>?
 
     /// Opens a fresh `EventStream`, spawns the single consumer loop, and suspends
     /// until that loop has seen `.ready` and attached. There is exactly one
@@ -2555,6 +2816,7 @@ final class SessionDetailViewModel: ObservableObject {
                     hydrateFeedback(from: snap, connection: conn, notes: readyContinuation == nil)
                     runs.hydrate(snap, connection: conn)
                     adoptForkSupport(status: snap.status, supported: snap.forkSupported)
+                    rewindReading = EditResend.reading(from: snap, connection: conn)
                     composer.adoptSnapshotCommands(snap.availableCommands)
                     adoptToolApprovals(snap.toolApprovals)
                 }
@@ -2581,15 +2843,23 @@ final class SessionDetailViewModel: ObservableObject {
                 // The events the dropped socket missed, in order. Applied like
                 // live ones (they used to be discarded unread).
                 if isCurrent {
+                    for envelope in events {
+                        noteRewind(envelope.event, connection: conn)
+                    }
                     for envelope in events where liveTurn === live {
                         apply(envelope, to: live)
                     }
                     resumeReady(throwing: nil)
                 }
-            case .pong:
+            case .pong, .channel:
+                // A session's stream is opened without `deliversChannels`, so a
+                // firehose `.channel` never arrives here.
                 break
             case .event(let envelope):
-                if isCurrent { apply(envelope, to: live) }
+                if isCurrent {
+                    noteRewind(envelope.event, connection: conn)
+                    apply(envelope, to: live)
+                }
             case .detached(let reason):
                 guard isCurrent else { return }
                 if reason == "connection_gone" { runs.connectionGone(conn) }
@@ -2681,10 +2951,14 @@ final class SessionDetailViewModel: ObservableObject {
         // claim a live turn, one best-effort probe is enough.
         let attempts = serverSaysLive ? 4 : 1
         var conn: String?
+        // A send started since — even one already over — owns whatever
+        // connection this would find (an empty row reads `in_progress`
+        // from creation, so this runs for a brand-new ask too).
+        let epoch = sendEpoch
         for attempt in 0..<attempts {
             // Bail if a send (or another reattach) started while we awaited — or
             // if the screen this discovery belongs to is over.
-            guard lifetime == lifecycle, liveTurn == nil, !isInFlight, stream == nil else { return }
+            guard lifetime == lifecycle, epoch == sendEpoch, liveTurn == nil, !isInFlight, stream == nil else { return }
             if let found = try? await client.findConnection(
                 conversationId: id,
                 sessionId: summary?.externalId,
@@ -2710,7 +2984,7 @@ final class SessionDetailViewModel: ObservableObject {
         // Re-check: a send may have started while we awaited — or the screen may
         // have gone. The whole point of `teardown` closing the stream is undone
         // by opening a new one after it.
-        guard lifetime == lifecycle, liveTurn == nil, !isInFlight, stream == nil else { return }
+        guard lifetime == lifecycle, epoch == sendEpoch, liveTurn == nil, !isInFlight, stream == nil else { return }
 
         openReattachStream(connection: conn, serverSaysLive: serverSaysLive, lifetime: lifetime)
     }
@@ -2892,8 +3166,10 @@ final class SessionDetailViewModel: ObservableObject {
                 hydrateFeedback(from: snap, connection: conn, notes: true)
                 runs.hydrate(snap, connection: conn)
                 adoptForkSupport(status: snap.status, supported: snap.forkSupported)
+                rewindReading = EditResend.reading(from: snap, connection: conn)
                 composer.adoptSnapshotCommands(snap.availableCommands)
                 adoptToolApprovals(snap.toolApprovals)
+                if let running = snap.pendingUserMessageId { noteWatchedEcho(running) }
                 if let rebuilt = buildLiveTurn(from: snap) {
                     // A reattach owns the running turn from the start: what
                     // streams from here IS that turn.
@@ -2958,12 +3234,19 @@ final class SessionDetailViewModel: ObservableObject {
                     return
                 }
             case .replay(let events):
-                for env in events { runs.apply(env.event, seq: env.seq) }
+                for env in events {
+                    runs.apply(env.event, seq: env.seq)
+                    noteRewind(env.event, connection: conn)
+                }
                 if let live { for env in events { handle(event: env.event, live: live) } }
-            case .pong:
+            case .pong, .channel:
+                // A session's stream is opened without `deliversChannels`, so a
+                // firehose `.channel` never arrives here.
                 break
             case .event(let envelope):
                 runs.apply(envelope.event, seq: envelope.seq)
+                noteRewind(envelope.event, connection: conn)
+                if case .userMessage(let messageID, _) = envelope.event { noteWatchedEcho(messageID) }
                 // The attach snapshot always precedes events, so `live` is set by now.
                 if let live { handle(event: envelope.event, live: live) }
             case .detached(let reason):
@@ -3005,16 +3288,10 @@ final class SessionDetailViewModel: ObservableObject {
         let blocks = snap.liveMessage?.content ?? []
         let hasPending = snap.pendingPermission != nil || snap.pendingQuestion != nil
             || snap.pendingPlanApproval != nil
-        // An active turn is one the server is STILL running (`prompting`) or one
-        // blocked on an interactive card. A snapshot that carries leftover
-        // `liveMessage` blocks but is no longer `prompting` is a FINISHED turn whose
-        // reply tail the server hasn't cleared yet: leaving it as a live turn
-        // pinned the compose bar in Stop and kept the reply's typing caret blinking
-        // forever, while the web (correctly settled) showed a completed
-        // conversation. Returning nil lets the caller settle it through the idle
-        // path, which reconciles the persisted transcript.
-        let active = snap.status == .prompting || hasPending
-        guard active else { return nil }
+        // A turn that failed in the agent's words may have no content left —
+        // the server takes the reply's copy of the failure out — yet is a turn.
+        let turnError = snap.liveMessage?.failure
+        guard !blocks.isEmpty || hasPending || snap.status == .prompting || turnError != nil else { return nil }
 
         let live = LiveTurn()
         let toolsById = Dictionary((snap.activeToolCalls ?? []).map { ($0.id, $0) },
@@ -3060,6 +3337,7 @@ final class SessionDetailViewModel: ObservableObject {
                 live.appendText(entry.text, parentToolUseId: entry.parent)
             }
         }
+        if let turnError { live.recordFailure(turnError, details: nil, fromAgent: true) }
         applySnapshotError(snap, to: live)
         live.flushAllText()
         return live
@@ -3111,19 +3389,21 @@ final class SessionDetailViewModel: ObservableObject {
     }
 
     private func restorePending(from snap: LiveSessionSnapshot) {
+        // Set OR clear, all three: the attach snapshot is the connection's
+        // authoritative pending state, so a prompt another client answered (or
+        // that was withdrawn) while we were reconnecting must not leave a
+        // stale, still-actionable card — or a "waiting for you" mark — behind.
         if let p = snap.pendingPermission {
             pendingPermission = admitPermission(requestId: p.requestId, toolCall: p.toolCall, options: p.options,
                                                 queued: p.queued, live: liveTurn)
+        } else {
+            pendingPermission = nil
         }
         if let q = snap.pendingQuestion {
             pendingQuestion = PendingQuestion(questionId: q.questionId, questions: q.questions)
+        } else {
+            pendingQuestion = nil
         }
-        // Set OR clear: the attach snapshot is the connection's authoritative
-        // pending state, so an approval that another client resolved while we were
-        // reconnecting must not leave a stale, still-actionable card behind
-        // (answering it would post a decision for an approval that no longer
-        // exists). The permission/question restores above deliberately keep their
-        // existing set-only behavior — changing those is out of scope here.
         if let p = snap.pendingPlanApproval {
             pendingPlanApproval = PendingPlanApproval(
                 approvalId: p.approvalId, toolCallId: p.toolCallId, planMarkdown: p.planMarkdown)
@@ -3195,6 +3475,8 @@ final class SessionDetailViewModel: ObservableObject {
             if live.clientMessageId == nil || messageId == live.clientMessageId {
                 live.serverTurnStarted = true
             }
+            // The prompt's own echo: admitted, whatever its request answers.
+            if let own = live.clientMessageId, messageId == own { noteAdmitted(live) }
         default:
             break
         }
@@ -3272,14 +3554,14 @@ final class SessionDetailViewModel: ObservableObject {
             // every one closed the stream on turns that were still running — a
             // dropped image or a failed compaction lost the rest of the reply.
             switch AcpErrorRoute.route(code: code, message: message) {
-            case .failsTurn(let text):
+            case .failsTurn(let text, let fromAgent):
                 // Recorded on the turn, NOT ended here — the web does the same.
                 // The backend always follows a turn verdict with
                 // `turn_complete` (or, if the agent died, `status_changed:
                 // error`), and letting that end the turn is what reconciles it
                 // against the transcript, whose `turn_error` line then takes
                 // over from this one.
-                markTurnFailed(live, message: text, details: details, fromAgent: code == nil)
+                markTurnFailed(live, message: text, details: details, fromAgent: fromAgent)
             case .notice(let text):
                 live.lastNonFatalError = (text, details)
                 notice = text
@@ -3346,8 +3628,10 @@ final class SessionDetailViewModel: ObservableObject {
                 // The turn closes on the adapter's own account of it — the
                 // title its transcript keeps too (web `TURN_FAILED`). No notice
                 // as well: the failure line already says it on this screen.
-                markTurnFailed(live, message: record.ownTitle ?? record.categoryLabel,
-                               details: record.details, fromAgent: record.ownTitle != nil)
+                if Self.applyTerminalFailure(record, to: live, turnActive: isTurnActive) {
+                    sendState = .error(live.errorMessage ?? record.categoryLabel)
+                    requestScrollToBottom()
+                }
             case .advisory?:
                 notice = SessionNotices.present(record)
             case nil:
@@ -3395,6 +3679,9 @@ final class SessionDetailViewModel: ObservableObject {
         case .forkSupported(let supported):
             // Emitted once the agent's `initialize` has run — an answer.
             forkSupported = supported
+        case .rewindSupported:
+            // Taken where the connection it describes is known (`noteRewind`).
+            break
         }
     }
 
@@ -3536,6 +3823,10 @@ final class SessionDetailViewModel: ObservableObject {
         // adopted identity, returning the screen to a clean, editable draft.
         if let createdID = draftCreatedConversationID {
             draftCreatedConversationID = nil
+            // Confirmed never admitted: the row goes, and its question with it
+            // (it is back in the composer).
+            PendingAskStore.shared.drop(conversationID: createdID, baseURL: client.baseURL, token: client.token)
+            claimedAsk = nil
             conversationID = nil
             summary = nil
             sessionStats = nil
@@ -3567,17 +3858,41 @@ final class SessionDetailViewModel: ObservableObject {
     /// over codeg's verdict whichever arrives first; otherwise the later one
     /// replaces the earlier.
     private func markTurnFailed(_ live: LiveTurn, message: String, details: String?, fromAgent: Bool) {
-        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, isTurnActive else { return }
-        if live.errorMessage != nil, live.errorFromAgent, !fromAgent { return }
-        live.errorMessage = text
-        live.errorFromAgent = fromAgent
-        live.errorIsCancellation = false
-        if let trimmed = details?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
-            live.errorDetails = trimmed
-        }
-        sendState = .error(text)
+        guard isTurnActive, live.recordFailure(message, details: details, fromAgent: fromAgent) else { return }
+        sendState = .error(live.errorMessage ?? message)
         requestScrollToBottom()
+    }
+
+    /// A reconnect's snapshot of the running turn, applied to the turn on
+    /// screen: its content is the whole of what streamed, so it replaces this
+    /// turn's — even when it is EMPTY because the server took the agent's
+    /// echoed failure account out of it (`turn_error` set) — and that failure
+    /// becomes this turn's line, in the agent's words. A snapshot with no
+    /// content and no failure leaves the turn as it is. Returns whether the
+    /// failure line was set.
+    @discardableResult
+    static func adoptSnapshotTurn(_ rebuilt: LiveTurn, failure: String?, into live: LiveTurn, turnActive: Bool) -> Bool {
+        if !rebuilt.segments.isEmpty || failure != nil {
+            live.adoptContent(from: rebuilt)
+        }
+        guard let failure, turnActive else { return false }
+        return live.recordFailure(failure, details: nil, fromAgent: true)
+    }
+
+    /// A terminal session failure on the running turn: its failure line, in
+    /// the agent's own words when it gave any. When the agent also sent those
+    /// words as the reply's text (`echoedInReply`, Antigravity), that copy
+    /// comes out of the reply first — only while the turn is running, as the
+    /// desktop's prompting guard; a replayed record that isn't newer never
+    /// gets here (`SessionFailures.notice`). Returns whether the failure line
+    /// was set.
+    static func applyTerminalFailure(_ record: SessionFailureRecord, to live: LiveTurn, turnActive: Bool) -> Bool {
+        guard turnActive else { return false }
+        if record.echoedInReply, let own = record.ownTitle {
+            live.dropEchoedFailureText(own)
+        }
+        return live.recordFailure(record.ownTitle ?? record.categoryLabel, details: record.details,
+                                  fromAgent: record.ownTitle != nil)
     }
 
     private func failLive(_ live: LiveTurn, message: String?, details: String? = nil) {
@@ -3638,6 +3953,9 @@ final class SessionDetailViewModel: ObservableObject {
             return
         }
         let attempt = streamReconnects
+        // Whatever answers the re-attach may not be what said it rewinds: its
+        // snapshot says so again, or not.
+        invalidateRewind(on: conn)
         // Captured at ENQUEUE, like every other spawn: the reconnect sleeps for
         // up to 8s, and the consumer it starts outlives even that.
         let lifetime = lifecycle
@@ -3694,8 +4012,8 @@ final class SessionDetailViewModel: ObservableObject {
     /// the reconcile accept the transcript's own `turn_error` line.
     private func recordSnapshotFailure(_ snap: LiveSessionSnapshot, on live: LiveTurn) {
         guard let lastError = snap.lastError else { return }
-        if case .failsTurn(let text) = AcpErrorRoute.route(code: lastError.code, message: lastError.message) {
-            markTurnFailed(live, message: text, details: lastError.details, fromAgent: lastError.code == nil)
+        if case .failsTurn(let text, let fromAgent) = AcpErrorRoute.route(code: lastError.code, message: lastError.message) {
+            markTurnFailed(live, message: text, details: lastError.details, fromAgent: fromAgent)
         }
     }
 
@@ -3731,8 +4049,10 @@ final class SessionDetailViewModel: ObservableObject {
         // Its in-flight reply is then the whole of what streamed, gap
         // included; before that it is the other turn's, which this reply
         // must not take.
-        if live.serverTurnStarted, let rebuilt = buildLiveTurn(from: snap), !rebuilt.segments.isEmpty {
-            live.adoptContent(from: rebuilt)
+        if live.serverTurnStarted, let rebuilt = buildLiveTurn(from: snap) {
+            if Self.adoptSnapshotTurn(rebuilt, failure: snap.liveMessage?.failure, into: live, turnActive: isTurnActive) {
+                sendState = .error(live.errorMessage ?? "")
+            }
         }
         // After the adopt: a restored permission borrows from the live call it is
         // about, which may have arrived only in the gap.
@@ -4202,6 +4522,9 @@ final class SessionDetailViewModel: ObservableObject {
 
     func cancel() {
         guard let live = liveTurn else { return }
+        // Recorded now, before the send's task hears it: an ask whose row is
+        // still being created parks its question as stopped (no replay).
+        if !live.promptIssued { sendStopped = true }
         let conn = connectionID
         isTurnActive = false
         clearInteractivePrompts()
@@ -4310,6 +4633,21 @@ final class SessionDetailViewModel: ObservableObject {
         composer.teardown()
         childWatch.stopAll()
         closeStream()
+        // Nothing streams to this screen now: what a connection said about
+        // rewinding is restated by the next attach, and a list row beside it
+        // no longer hears whether the agent still waits on the user (U11).
+        rewindReading = nil
+        AttentionRegistry.shared.clear(owner: attentionOwner)
+        // A parked ask question stays for whichever screen opens it next —
+        // saved first as it stands now: the send cut short by leaving (the
+        // user may have revised it), or what the composer holds of it.
+        saveClaimedAskForLater()
+        PendingAskStore.shared.release(owner: attentionOwner)
+        claimedAsk = nil
+        lostPromptTask?.cancel()
+        lostPromptTask = nil
+        editSettleTask?.cancel()
+        editSettleTask = nil
     }
 
     /// Follow the children of the delegations the connection has running —
@@ -4338,7 +4676,7 @@ final class SessionDetailViewModel: ObservableObject {
     }
 
     /// A coalesced scroll-to-bottom is already scheduled (see `requestScrollToBottom`).
-    private var scrollCoalesceScheduled = false
+    @Published private var scrollCoalesceScheduled = false
 
     /// Force the transcript to re-pin to the bottom even if the user had scrolled
     /// up (their own send / initial load).
@@ -4449,6 +4787,838 @@ final class SessionDetailViewModel: ObservableObject {
         NotificationCenter.default.post(name: .conversationsDidChange, object: nil)
     }
 
+    // MARK: - Waiting on the user (U11)
+
+    /// What the live connection waits on the user for, if anything — the
+    /// header says so, and a list row beside this screen does too.
+    var awaitingKind: AwaitingKind? {
+        AwaitingKind.of(permission: pendingPermission != nil,
+                        questions: pendingQuestion?.questions.count,
+                        planApproval: pendingPlanApproval != nil)
+    }
+
+    /// Tell ``AttentionRegistry`` what this screen sees — only while it is on
+    /// screen and following the connection (teardown takes it back).
+    private func syncAttention() {
+        AttentionRegistry.shared.set(isTornDown ? nil : awaitingKind, owner: attentionOwner,
+                                     baseURL: client.baseURL, token: client.token,
+                                     conversationID: conversationID)
+    }
+
+    // MARK: - Edit and resend
+
+    /// The conversation's first user message, while knowable (see
+    /// ``EditResend/firstUserTurnID(in:windowOffset:)``).
+    var firstUserTurnID: String? {
+        EditResend.firstUserTurnID(in: turns, windowOffset: window?.offset)
+    }
+
+    /// The connection an edit would go to — the one this screen sends on or
+    /// watches, when it said it rewinds — or nil.
+    private var editConnection: String? {
+        EditResend.connection(for: rewindReading, sending: connectionID, watched: watcher.connectionID)
+    }
+
+    /// Whether user messages here offer "Edit message" at all: a server-linked
+    /// conversation of its own (not a delegated sub-session) whose live
+    /// connection reported `rewind_supported`. A conversation with no live
+    /// connection offers none — sending a message (or reopening) brings one.
+    var offersEdit: Bool {
+        conversationID != nil && summary != nil && summary?.isSubsession != true && editConnection != nil
+    }
+
+    /// Why an edit can't go out right now, while it is still offered (the
+    /// entry greys out and says so): a turn or another edit is running, or
+    /// messages are queued.
+    var editHold: EditResend.Outcome? {
+        if isInFlight || isEditing || isForking || isReapplyingConfig || isMoving || turnEndUnconfirmed {
+            return .busy
+        }
+        if !queue.isEmpty { return .queued }
+        return nil
+    }
+
+    /// Open the editor on `turn` — only a message of this conversation's own
+    /// loaded transcript (same position AND same agent id: a sub-agent's turn
+    /// can share the position), and only while edits are offered. An edit
+    /// whose outcome is still open keeps the editor whatever is asked; the
+    /// same message's draft comes back as it was left. Returns whether there
+    /// is an editor to show.
+    @discardableResult
+    func beginEdit(_ turn: MessageTurn) -> Bool {
+        if let open = editDraft, open.openAttempt != nil { return true }
+        guard offersEdit, let id = conversationID,
+              let own = EditDraft.ownTurn(turn, in: turns),
+              let agentID = own.agentMessageId,
+              EditResend.blocker(for: own, firstUserTurnID: firstUserTurnID) == nil
+        else { return false }
+        if let open = editDraft, open.conversationID == id, open.agentMessageID == agentID, !open.gone {
+            return true
+        }
+        editDraft = EditDraft(turn: own, conversationID: id, agentMessageID: agentID)
+        return true
+    }
+
+    func setEditText(_ text: String) {
+        guard editDraft?.phase == .editing else { return }
+        editDraft?.text = text
+    }
+
+    /// Cancel: an idle draft goes; one whose outcome is open stays (its
+    /// answer still has to be heard).
+    func cancelEdit() {
+        if editDraft?.openAttempt == nil { editDraft = nil }
+    }
+
+    /// The sheet closed without Cancel: keep the draft to come back to,
+    /// unless there is nothing left to edit.
+    func editorClosed() {
+        if editDraft?.gone == true, editDraft?.openAttempt == nil { editDraft = nil }
+    }
+
+    /// Send the draft. The message is looked up by the agent's id for it —
+    /// gone (replaced by an edit whose answer was lost, say) means nothing
+    /// is sent.
+    func submitEdit() {
+        guard var draft = editDraft, draft.canSend, draft.conversationID == conversationID else { return }
+        guard let turn = EditDraft.target(in: turns, agentMessageID: draft.agentMessageID),
+              EditResend.originalText(of: turn) == draft.originalText else {
+            draft.gone = true
+            draft.failure = String(localized: "This message is no longer in the conversation.")
+            editDraft = draft
+            return
+        }
+        let clientMessageID = UUID().uuidString
+        draft.phase = .sending(clientMessageID: clientMessageID)
+        draft.failure = nil
+        // Where its replacement would land, and what is already there — the
+        // evidence a lost answer is settled by.
+        draft.cutIndex = turns.firstIndex(where: { $0.id == turn.id }).map { (window?.offset ?? 0) + $0 }
+        draft.knownAgentIDs = Set(turns.compactMap(\.agentMessageId))
+        editDraft = draft
+        let text = draft.text
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.editUserTurn(turnID: turn.id, text: text, clientMessageID: clientMessageID)
+            self.adoptEditOutcome(outcome, clientMessageID: clientMessageID)
+        }
+    }
+
+    /// The edited message can't replace the original any more: send its text
+    /// (and images) as a new message instead — into the composer, to send.
+    func sendEditAsMessage() {
+        guard let draft = editDraft, draft.openAttempt == nil else { return }
+        if self.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            self.draft = composer.restore(draft.text)
+        } else {
+            self.draft += "\n\n" + composer.restore(draft.text)
+        }
+        attachments.append(contentsOf: draft.imagesAsAttachments)
+        editDraft = nil
+    }
+
+    /// Check again whether an edit whose answer was lost went in.
+    func recheckEdit() {
+        guard case .uncertain(let id, false)? = editDraft?.phase else { return }
+        settleUncertainEdit(clientMessageID: id)
+    }
+
+    private func adoptEditOutcome(_ outcome: EditResend.Outcome, clientMessageID: String) {
+        guard var draft = editDraft, draft.openAttempt == clientMessageID else { return }
+        switch outcome {
+        case .sent:
+            editDraft = nil
+        case .uncertain:
+            draft.phase = .uncertain(clientMessageID: clientMessageID, checking: true)
+            draft.failure = outcome.message
+            editDraft = draft
+            settleUncertainEdit(clientMessageID: clientMessageID)
+        default:
+            draft.phase = .editing
+            draft.failure = outcome.message
+            editDraft = draft
+        }
+    }
+
+    /// The edit sent as `clientMessageID` was admitted (its echo, or the
+    /// connection running it): the editor closes, the view is cut once —
+    /// never undone.
+    private func acceptEditEcho(_ clientMessageID: String) {
+        guard let draft = editDraft,
+              draft.openAttempt == clientMessageID || draft.lastAttempt == clientMessageID else { return }
+        editDraft = nil
+        editSettleTask?.cancel()
+        editSettleTask = nil
+        if let turn = EditDraft.target(in: turns, agentMessageID: draft.agentMessageID) {
+            cutTranscript(at: turn.id)
+        } else {
+            windowNeedsReanchor = true
+        }
+    }
+
+    /// Settle an edit whose answer was lost: the connection says whether it is
+    /// running that prompt; the transcript whether the message is still there.
+    /// No retry until one of them answers.
+    private func settleUncertainEdit(clientMessageID: String) {
+        guard let draft = editDraft, draft.openAttempt == clientMessageID, let id = conversationID else { return }
+        editDraft?.phase = .uncertain(clientMessageID: clientMessageID, checking: true)
+        let connection = uncertainEditConnection
+        let fromIndex = window?.offset
+        let lifetime = lifecycle
+        editSettleTask?.cancel()
+        editSettleTask = Task { [weak self] in
+            guard let self else { return }
+            var running: String?? = nil
+            if let connection {
+                do { running = .some(try await self.client.liveSnapshot(connectionId: connection)?.pendingUserMessageId) }
+                catch { running = nil }
+            }
+            guard !Task.isCancelled, lifetime == self.lifecycle,
+                  self.editDraft?.openAttempt == clientMessageID else { return }
+            let verdict = PromptAdmission.verdict(echoed: false, snapshotPrompt: running, clientMessageID: clientMessageID)
+            if verdict == .admitted {
+                self.acceptEditEcho(clientMessageID)
+                return
+            }
+            let detail = try? await self.client.conversationDetail(id: id, fromIndex: fromIndex)
+            guard !Task.isCancelled, lifetime == self.lifecycle,
+                  self.editDraft?.openAttempt == clientMessageID else { return }
+            guard let detail else {
+                self.editDraft?.phase = .uncertain(clientMessageID: clientMessageID, checking: false)
+                self.editDraft?.failure = String(localized: "Couldn't check whether the edit went through.")
+                return
+            }
+            if EditDraft.target(in: detail.turns, agentMessageID: draft.agentMessageID) == nil {
+                self.windowNeedsReanchor = true
+                if draft.replacementShown(in: detail.turns, offset: detail.turnsOffset ?? 0) {
+                    // The edit is there: it went in.
+                    self.acceptEditEcho(clientMessageID)
+                    return
+                }
+                // Cut back without the edit (the server can rewind before it
+                // admits the replacement): nothing left to rewind, but the
+                // text is kept — to send as a new message, or edit another.
+                self.editDraft?.phase = .editing
+                self.editDraft?.gone = true
+                self.editDraft?.lastAttempt = clientMessageID
+                self.editDraft?.failure = String(localized: "The conversation went back to before this message, but your edit didn't arrive. Send it as a new message instead.")
+                return
+            }
+            if verdict == .notAdmitted {
+                self.editDraft?.lastAttempt = clientMessageID
+                self.editDraft?.phase = .editing
+                self.editDraft?.failure = String(localized: "The edit didn't reach the agent. You can send it again.")
+            } else {
+                self.editDraft?.phase = .uncertain(clientMessageID: clientMessageID, checking: false)
+                self.editDraft?.failure = String(localized: "Couldn't check whether the edit went through.")
+            }
+        }
+    }
+
+    /// Replace the sent user message `turnID` with `text` (plus its images)
+    /// and everything after it with the new reply. Answers once the server
+    /// has taken the edit or turned it away; only `.sent` changed anything,
+    /// and `.uncertain` may have.
+    ///
+    /// `rewind` reaches only the connection that reported it rewinds, and
+    /// that is checked again right before the request — an older server
+    /// would ignore the key and send the edit as a new message.
+    func editUserTurn(turnID: String, text newText: String, clientMessageID: String = UUID().uuidString) async -> EditResend.Outcome {
+        let text = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return .failed(String(localized: "The message is empty.")) }
+        if let hold = editHold { return hold }
+        guard let id = conversationID, summary != nil, summary?.isSubsession != true,
+              let turn = turns.first(where: { $0.id == turnID }),
+              let rewind = EditResend.target(for: turn, firstUserTurnID: firstUserTurnID)
+        else { return .failed(String(localized: "This message can't be edited.")) }
+        guard let conn = editConnection else {
+            return .failed(String(localized: "The agent's connection changed. Try again."))
+        }
+        return await withCheckedContinuation { continuation in
+            let edit = EditSend(turnID: turnID, conversationID: id, connection: conn, rewind: rewind,
+                                images: EditResend.images(of: turn), clientMessageID: clientMessageID) {
+                continuation.resume(returning: $0)
+            }
+            if !startSend(text: text, attachments: [], origin: .edit(edit)) { edit.finish(.busy) }
+        }
+    }
+
+    /// The edit's network leg: attach to the connection that said it rewinds
+    /// (never another — no fresh connection, no retry elsewhere), re-check its
+    /// word, then one `acp_prompt` carrying `rewind`.
+    private func runEdit(_ edit: EditSend, text: String, live: LiveTurn, userTurnID: String) async {
+        let clientMessageID = edit.clientMessageID
+        live.clientMessageId = clientMessageID
+        defer {
+            isEditing = false
+            // Every way out answers the sheet; only the first answer counts.
+            edit.finish(.failed(String(localized: "The edit was stopped.")))
+        }
+        do {
+            guard conversationID == edit.conversationID,
+                  EditResend.mayRewind(on: edit.connection, reading: rewindReading)
+            else { throw EditGateError.connectionChanged }
+            connectionID = edit.connection
+            try await openStream(connectionID: edit.connection, live: live)
+            try Task.checkCancellation()
+            // The attach snapshot just restated the connection's word.
+            guard conversationID == edit.conversationID, connectionID == edit.connection,
+                  let body = EditResend.promptBody(
+                    connection: edit.connection, reading: rewindReading, text: text, images: edit.images,
+                    folderId: summary?.folderId ?? folder?.id, conversationId: edit.conversationID,
+                    clientMessageId: clientMessageID, rewind: edit.rewind)
+            else { throw EditGateError.connectionChanged }
+            isTurnActive = true
+            if case .connecting = sendState { sendState = .thinking }
+            live.promptIssued = true
+            do {
+                try await client.prompt(connectionId: body.connectionId, blocks: body.blocks,
+                                        folderId: body.folderId, conversationId: body.conversationId,
+                                        clientMessageId: body.clientMessageId, rewind: body.rewind)
+            } catch where PromptAdmission.isUncertain(error) {
+                // Lost answer: the echo on the open stream (or the connection
+                // running it) is what says the edit went in.
+                guard await checkAdmission(live: live, connection: edit.connection,
+                                           clientMessageID: clientMessageID) == .admitted
+                else { throw UncertainAdmission(underlying: error) }
+            }
+            noteAdmitted(live)
+            if liveTurn === live, isTurnActive { turnEndUnconfirmed = false }
+            // The agent's session is cut back and the edited message is its
+            // turn: cut the view the same way.
+            cutTranscript(at: edit.turnID)
+            edit.finish(.sent)
+        } catch {
+            if let api = error as? APIError, api.isStaleConnection {
+                invalidateRewind(on: edit.connection)
+                if connectionID == edit.connection { connectionID = nil }
+            }
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+            if error is UncertainAdmission {
+                // Nothing undone, nothing retried: settled by its echo (the
+                // watch resumed on the connection) or the check that follows.
+                uncertainEditConnection = edit.connection
+                windowNeedsReanchor = true
+                edit.finish(.uncertain)
+                return
+            }
+            let outcome: EditResend.Outcome = error is CancellationError
+                ? .failed(String(localized: "The edit was stopped."))
+                : EditResend.outcome(for: error)
+            // A refusal or a busy agent changed nothing. Anything else may
+            // have left the session cut without the edited message (the
+            // rewind and the admission are one call, one answer): re-read the
+            // transcript as the server has it once idle.
+            if case .failed = outcome, !(error is CancellationError), !(error is EditGateError) {
+                windowNeedsReanchor = true
+            }
+            edit.finish(outcome)
+        }
+    }
+
+    // MARK: - Admission
+
+    /// After a prompt's answer was lost: wait briefly for its echo on the
+    /// stream still open, then ask the connection what it is running.
+    private func checkAdmission(live: LiveTurn, connection: String, clientMessageID: String) async -> PromptAdmission.Verdict {
+        for _ in 0..<30 where !live.admitted && !Task.isCancelled && liveTurn === live {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        if live.admitted { return .admitted }
+        guard !Task.isCancelled else { return .unknown }
+        var running: String?? = nil
+        do { running = .some(try await client.liveSnapshot(connectionId: connection)?.pendingUserMessageId) }
+        catch { running = nil }
+        let verdict = PromptAdmission.verdict(echoed: live.admitted, snapshotPrompt: running,
+                                              clientMessageID: clientMessageID)
+        if verdict == .admitted { live.admitted = true }
+        return verdict
+    }
+
+    /// The server took this screen's prompt: nothing may undo it now — not
+    /// the created row's rollback, nor a parked question resending it.
+    private func noteAdmitted(_ live: LiveTurn) {
+        live.admitted = true
+        draftCreatedConversationID = nil
+        if let id = conversationID {
+            PendingAskStore.shared.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
+        }
+        claimedAsk = nil
+    }
+
+    /// The prompt's answer was lost and its check couldn't tell: keep
+    /// everything as the server may have it — the row (no rollback), the
+    /// queue held (no automatic resend) — and put the text back to look at,
+    /// with the transcript re-read once idle.
+    private func settleUncertainSend(_ uncertain: UncertainAdmission, text: String, attachments sent: [Attachment],
+                                     live: LiveTurn, userTurnID: String, origin: SendOrigin) {
+        draftCreatedConversationID = nil
+        var queuedID: UUID?
+        if case .queue(let queued) = origin { queuedID = queued.id }
+        let composerBefore = (draft, attachments)
+        lastUncertainPrompt = live.clientMessageId.map {
+            PromptAdmission.LostPrompt(clientMessageID: $0, connection: connectionID, since: loadedEnd, text: text,
+                                       attachments: sent, queued: queuedID, restored: nil)
+        }
+        if isTornDown {
+            restoreUnsent(text: text, attachments: sent, live: live, userTurnID: userTurnID, origin: origin)
+            return
+        }
+        switch origin {
+        case .queue(let queued):
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+            queue.requeueFront(queued)
+            pausedQueueIDs.insert(queued.id)
+        case .edit:
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: "", restoringAttachments: [])
+        case .composer, .generated:
+            discardOptimisticSend(userTurnID: userTurnID, live: live, restoringDraft: text, restoringAttachments: sent)
+            // What went back into the composer counts as restored — clearable
+            // by a late echo — only when ALL of it came from this attempt:
+            // anything the user typed meanwhile is theirs.
+            lastUncertainPrompt?.restored = PromptAdmission.RestoredDraft.marking(
+                before: composerBefore.0, composerBefore.1, after: draft, attachments)
+        }
+        windowNeedsReanchor = true
+        notice = uncertain.errorDescription
+        settleLostPrompt()
+    }
+
+    /// Settle a prompt whose answer was lost by the connection's word or the
+    /// transcript's: admitted takes it back out of the composer or the queue;
+    /// not admitted releases a held queue; open leaves everything held for
+    /// the user. Runs again each time the screen comes back.
+    private func settleLostPrompt() {
+        guard let lost = lastUncertainPrompt, !isTornDown, let id = conversationID else { return }
+        let lifetime = lifecycle
+        lostPromptTask?.cancel()
+        lostPromptTask = Task { [weak self] in
+            guard let self else { return }
+            var running: String?? = nil
+            if let connection = lost.connection {
+                do { running = .some(try await self.client.liveSnapshot(connectionId: connection)?.pendingUserMessageId) }
+                catch { running = nil }
+            }
+            guard !Task.isCancelled, lifetime == self.lifecycle,
+                  self.lastUncertainPrompt?.clientMessageID == lost.clientMessageID else { return }
+            var holds: Bool?
+            if let detail = try? await self.client.conversationDetail(id: id, fromIndex: max(0, lost.since)) {
+                // The same full content (text and images), after where it
+                // went out.
+                holds = PendingAsk.Attempt(clientMessageID: lost.clientMessageID,
+                                           payload: .init(text: lost.text, attachments: lost.attachments),
+                                           baseline: lost.since)
+                    .landed(in: detail.turns, offset: detail.turnsOffset ?? lost.since)
+            }
+            guard !Task.isCancelled, lifetime == self.lifecycle,
+                  self.lastUncertainPrompt?.clientMessageID == lost.clientMessageID else { return }
+            switch PromptAdmission.settle(running: running, transcriptHasIt: holds,
+                                          clientMessageID: lost.clientMessageID) {
+            case .admitted:
+                self.noteWatchedEcho(lost.clientMessageID)
+            case .notAdmitted, .unknown:
+                // Not found is not refused: it stays held for the user to
+                // resend (and a later echo still settles it).
+                break
+            }
+        }
+    }
+
+    /// Between turns, the watched connection echoed a prompt of this screen
+    /// whose answer was lost.
+    private func noteWatchedEcho(_ messageID: String) {
+        acceptEditEcho(messageID)
+        guard let id = conversationID else { return }
+        // A parked ask's attempt first: a revision in the composer is saved
+        // before the attempt (and the claim) is let go.
+        settleAskAttempt(messageID, conversationID: id)
+        if let lost = lastUncertainPrompt, lost.clientMessageID == messageID {
+            lastUncertainPrompt = nil
+            // It went in after all: what was put back to look at goes, so it
+            // isn't sent twice.
+            if let queued = lost.queued {
+                removeQueued(queued)
+                scheduleQueueFlush()
+            } else if let restored = lost.restored, restored.isUntouched(draft: draft, attachments: attachments) {
+                draft = ""
+                attachments = []
+            }
+            notice = String(localized: "Your message reached the agent after all.")
+        }
+    }
+
+    /// A parked ask's attempt arrived after all: it is settled. What was put
+    /// back for THAT attempt goes, while untouched — a revision (or anything
+    /// else in the composer) is saved as the unsent part first.
+    private func settleAskAttempt(_ messageID: String, conversationID id: Int) {
+        let store = PendingAskStore.shared
+        if claimedAsk == id,
+           let entry = store.entry(conversationID: id, baseURL: client.baseURL, token: client.token),
+           let attempt = entry.attempt, attempt.clientMessageID == messageID {
+            var working = entry
+            let lostUntouched = lastUncertainPrompt.map {
+                $0.clientMessageID == messageID && $0.restored?.isUntouched(draft: draft, attachments: attachments) == true
+            } ?? false
+            if let restored = restoredAsk, restored.fromAttempt == messageID,
+               restored.unit.isUntouched(draft: draft, attachments: attachments) {
+                draft = ""
+                attachments = []
+                restoredAsk = nil
+            } else if lostUntouched {
+                // The lost prompt's own text, untouched: cleared by its branch.
+            } else {
+                // The composer holds a revision of the question (or anything
+                // else typed): saved first, so settling the attempt can't
+                // take it with it.
+                let typed = PendingAsk.Payload(
+                    text: composer.encode(draft).trimmingCharacters(in: .whitespacesAndNewlines),
+                    attachments: attachments)
+                if !typed.isEmpty, typed != attempt.payload {
+                    working.unsent = typed
+                    working.autoSend = false
+                }
+            }
+            if let rest = working.confirmingAttempt() {
+                storeAsk(rest, hold: true)
+            } else {
+                store.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
+                claimedAsk = nil
+            }
+        }
+    }
+
+    // MARK: - Ask questions that outlive the screen
+
+    private func askEntry(_ id: Int) -> PendingAsk? {
+        PendingAskStore.shared.entry(conversationID: id, baseURL: client.baseURL, token: client.token)
+    }
+
+    /// Write `entry` back, still held by this screen unless it is gone.
+    private func storeAsk(_ entry: PendingAsk, hold: Bool) {
+        let store = PendingAskStore.shared
+        let revision = store.park(entry, baseURL: client.baseURL, token: client.token)
+        askSeen = (revision, composerPayload)
+        if hold, !isTornDown {
+            _ = store.claim(conversationID: entry.conversationID, baseURL: client.baseURL, token: client.token,
+                            owner: attentionOwner)
+        }
+    }
+
+    /// A new ask's row exists: its question waits in the store, held by this
+    /// screen, until the server admits it. Never tried yet — the one case a
+    /// reopened ask sends by itself.
+    private func parkNewAsk(conversationID id: Int, text: String, attachments sending: [Attachment], agent: AgentType) {
+        storeAsk(PendingAsk(conversationID: id, agentType: agent, selection: preferredSelectors(for: agent),
+                            unsent: .init(text: text, attachments: sending), autoSend: !sendStopped),
+                 hold: true)
+        // A screen already gone (the creation outlives it) leaves it unheld.
+        if !isTornDown { claimedAsk = id }
+    }
+
+    /// The prompt is going out: from here it is an attempt in doubt until
+    /// admitted, and nothing replays it on its own.
+    private func notePromptTried(clientMessageID: String) {
+        guard let id = claimedAsk, var entry = askEntry(id) else { return }
+        let payload = sendPayload.map { PendingAsk.Payload(text: $0.text, attachments: $0.attachments) }
+            ?? entry.unsent ?? .init(text: "", attachments: [])
+        entry.attempt = PendingAsk.Attempt(clientMessageID: clientMessageID, payload: payload, baseline: loadedEnd)
+        entry.unsent = nil
+        entry.autoSend = false
+        storeAsk(entry, hold: true)
+    }
+
+    /// The user stopped the ask's send before it went out: its question is
+    /// theirs again (in the composer) and is never replayed by itself.
+    private func noteAskStopped(text: String, attachments sent: [Attachment]) {
+        guard let id = claimedAsk, var entry = askEntry(id) else { return }
+        entry.unsent = .init(text: text, attachments: sent)
+        entry.autoSend = false
+        storeAsk(entry, hold: true)
+    }
+
+    /// Teardown with an ask question held: write it back as it stands — the
+    /// send in flight (exactly what it was sending), else what the composer
+    /// holds beyond the attempt in doubt — before the claim is let go.
+    private func saveClaimedAskForLater() {
+        guard let id = claimedAsk, var entry = askEntry(id) else { return }
+        // Another screen saved a newer draft since this one last looked:
+        // never written over (this screen adopts it when it comes back).
+        if let seen = askSeen, seen.revision != entry.revision { return }
+        if let live = liveTurn, live.isStreaming, !live.admitted, let payload = sendPayload {
+            let sending = PendingAsk.Payload(text: payload.text, attachments: payload.attachments)
+            if live.promptIssued {
+                entry.attempt = .init(clientMessageID: live.clientMessageId, payload: sending,
+                                      baseline: entry.attempt?.baseline ?? loadedEnd)
+                entry.unsent = nil
+                entry.autoSend = false
+            } else if entry.unsent != sending || sendStopped {
+                // A revision, sent but cut off before it went out: kept, but
+                // not replayed by itself.
+                entry.unsent = sending
+                entry.autoSend = false
+            }
+        } else {
+            let typed = PendingAsk.Payload(text: composer.encode(draft).trimmingCharacters(in: .whitespacesAndNewlines),
+                                           attachments: attachments)
+            if !typed.isEmpty, typed != entry.attempt?.payload, typed != entry.unsent {
+                entry.unsent = typed
+                entry.autoSend = false
+            }
+        }
+        if sendStopped { entry.autoSend = false }
+        storeAsk(entry, hold: false)
+    }
+
+    /// Leaving with an ask's question not admitted: it stays parked (the row
+    /// kept) for the next screen on the conversation. False when this
+    /// screen holds no ask question.
+    private func parkClaimedAsk(text: String, attachments sent: [Attachment], issued: Bool) -> Bool {
+        guard let id = claimedAsk ?? (newRequest?.ask != nil ? conversationID : nil),
+              let agent = summary?.agentType ?? selectedAgent else { return false }
+        draftCreatedConversationID = nil
+        // Teardown already saved it as it stood; only a screen that never
+        // held it (a draft gone before its claim) writes it here.
+        if var entry = askEntry(id) {
+            // Stopped before it went out (the creation may have parked it
+            // first): it is never replayed by itself.
+            if sendStopped, entry.autoSend {
+                entry.autoSend = false
+                storeAsk(entry, hold: false)
+            }
+        } else {
+            let payload = PendingAsk.Payload(text: text, attachments: sent)
+            storeAsk(PendingAsk(conversationID: id, agentType: agent, selection: preferredSelectors(for: agent),
+                                attempt: issued ? .init(clientMessageID: nil, payload: payload, baseline: loadedEnd) : nil,
+                                unsent: issued ? nil : payload, autoSend: !issued && !sendStopped),
+                     hold: false)
+        }
+        claimedAsk = nil
+        return true
+    }
+
+    /// Whether `attempt` shows in the transcript: in the loaded window, else
+    /// paging back (``PendingAsk/searchPages`` pages at most) until its
+    /// baseline is covered. Nil when the search couldn't finish.
+    private func attemptLanded(_ attempt: PendingAsk.Attempt, in detail: ConversationDetail,
+                               conversationID id: Int) async -> Bool? {
+        let offset = detail.turnsOffset ?? 0
+        if attempt.landed(in: detail.turns, offset: offset) { return true }
+        guard offset > attempt.baseline else { return false }
+        var before = offset
+        for _ in 0..<PendingAsk.searchPages {
+            guard let page = try? await client.conversationTurns(id: id, beforeIndex: before, limit: Self.olderTurnsPage)
+            else { return nil }
+            if attempt.landed(in: page.turns, offset: page.turnsOffset) { return true }
+            if page.turnsOffset <= attempt.baseline || page.turns.isEmpty { return false }
+            before = page.turnsOffset
+        }
+        return nil
+    }
+
+    /// Opening a conversation: take its parked ask question, if any, and act
+    /// on what the read shows — a user message there settles the attempt
+    /// (never the row's status: an ask is created `in_progress`); an unsent
+    /// revision or a question in doubt goes back to the composer; only one
+    /// never tried and never stopped is sent by itself.
+    private func claimParkedAsk(_ detail: ConversationDetail, lifetime: Int) async {
+        let store = PendingAskStore.shared
+        guard let id = conversationID,
+              var entry = store.claim(conversationID: id, baseURL: client.baseURL, token: client.token,
+                                      owner: attentionOwner) else { return }
+        // Already recovered here: the composer holds it (or the user moved
+        // on from it). Hold it again, nothing more.
+        if recoveredAsks.contains(id) {
+            claimedAsk = id
+            selectionOverride = (entry.agentType, entry.selection)
+            // Another screen saved a newer draft while this one was away: it
+            // goes above the composer (skipped when already there) — never
+            // in place of what is typed.
+            if case .merge(let payload) = entry.reclaim(seenRevision: askSeen?.revision) {
+                putBackIntoComposer(payload.text, payload.attachments)
+                restoredAsk = nil
+            }
+            askSeen = (entry.revision, composerPayload)
+            return
+        }
+        recoveredAsks.insert(id)
+        defer { if let current = askEntry(id) { askSeen = (current.revision, composerPayload) } }
+        let arrived = PendingAsk.promptArrived(in: detail)
+        var mayHaveArrived = false
+        isRecoveringAsk = true
+        defer { isRecoveringAsk = false }
+        if let attempt = entry.attempt {
+            // THIS attempt, after where it went out — not just any message.
+            let landed = await attemptLanded(attempt, in: detail, conversationID: id)
+            guard lifetime == lifecycle, conversationID == id else { return }
+            switch landed {
+            case true?:
+                guard let rest = entry.confirmingAttempt() else {
+                    store.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
+                    return
+                }
+                entry = rest
+                storeAsk(entry, hold: true)
+            case false?:
+                break
+            case nil:
+                // History older than the search reaches may hold it.
+                mayHaveArrived = true
+            }
+        }
+        let resolution = entry.resolution(promptArrived: arrived)
+        if mayHaveArrived, case .restore = resolution {
+            notice = String(localized: "This question may already have been sent. Check before sending it again.")
+        }
+        switch resolution {
+        case .drop:
+            store.drop(conversationID: id, baseURL: client.baseURL, token: client.token)
+        case .restore(let payload, let fromAttempt):
+            claimedAsk = id
+            selectionOverride = (entry.agentType, entry.selection)
+            // Back into the composer — above anything already typed — and
+            // marked as restored only when it is all that is there: nothing
+            // the user typed is ever taken back out.
+            if putBackIntoComposer(payload.text, payload.attachments) {
+                restoredAsk = (PromptAdmission.RestoredDraft(text: draft, attachments: attachments), fromAttempt)
+            }
+        case .send(let payload):
+            claimedAsk = id
+            selectionOverride = (entry.agentType, entry.selection)
+            guard draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, attachments.isEmpty else {
+                // Something else is in the composer: don't send over it —
+                // the question goes above it, for the user to send.
+                entry.autoSend = false
+                storeAsk(entry, hold: true)
+                putBackIntoComposer(payload.text, payload.attachments)
+                return
+            }
+            draft = composer.restore(payload.text)
+            attachments = payload.attachments
+            send()
+        }
+    }
+
+    /// Drop the edited message and everything after it from what is shown,
+    /// keeping the coordinates: `turns` stays the suffix `full[offset...]` of
+    /// a transcript that now ends just before it — where the server puts the
+    /// edited message. A message no longer loaded (a reload renamed it) is
+    /// left to a fresh read of the tail once the turn settles.
+    private func cutTranscript(at turnID: String) {
+        guard let index = turns.firstIndex(where: { $0.id == turnID }) else {
+            windowNeedsReanchor = true
+            return
+        }
+        let cut = (window?.offset ?? 0) + index
+        turns = Array(turns[..<index])
+        window?.total = cut
+        // An edit goes out only between turns: nothing left is in flight.
+        inFlightUserTurnId = nil
+        // Rounds this screen folded in all follow a server turn it could edit.
+        if let from = localRoundsFrom, from >= cut {
+            localRoundsFrom = nil
+            foldedEvidence = nil
+        }
+        // What the watcher held ahead of the server is the old history's.
+        dropBackgroundOverlay()
+        transcriptResetTick &+= 1
+        jumpTask?.cancel()
+        jumpTask = nil
+        revealingTurnID = nil
+        resetOutline()
+    }
+
+    /// Take a `rewind_supported` event for the connection it came on.
+    private func noteRewind(_ event: AcpEvent, connection: String) {
+        if case .rewindSupported(let supported) = event {
+            rewindReading = RewindReading(connectionID: connection, supported: supported)
+        }
+    }
+
+    /// The socket to `connection` dropped: its word no longer holds.
+    private func invalidateRewind(on connection: String) {
+        if rewindReading?.connectionID == connection { rewindReading = nil }
+    }
+
+    // MARK: - Ask conversations
+
+    /// This screen is an ask's draft: its folder is the asking conversation's.
+    var isAskDraft: Bool { newRequest?.ask != nil && summary == nil }
+
+    /// Whether a passage here may be asked about: a server-linked conversation
+    /// of its own with a folder to run the ask in. (The version gate is the
+    /// screen's — `ServerCapabilities.shows(.askConversations)`.)
+    var canAskFromHere: Bool {
+        guard conversationID != nil, let summary, !summary.isSubsession else { return false }
+        return true
+    }
+
+    /// The draft an ask about `selection` starts as.
+    func askDraft(about selection: String) -> AskDraft? {
+        guard canAskFromHere, let id = conversationID, let summary else { return nil }
+        return AskDraft(
+            parentConversationID: id,
+            folderID: summary.folderId,
+            agentType: agentTypeForUI,
+            initialText: AskQuote.composerText(selection: selection, conversationID: id,
+                                               title: summary.trimmedTitle)
+        )
+    }
+
+    /// `create_ask_conversation`, version-gated on the reading current right
+    /// now and on this screen's own server. Codeg's 501 closes the feature
+    /// for this server in place.
+    private func createAskConversation(_ ask: AskDraft, folderId: Int, agent: AgentType,
+                                       title: String?) async throws -> Int {
+        guard let capabilities, let ticket = capabilities.ticket() else {
+            throw CapabilityGateError.versionUnknown
+        }
+        try capabilities.verify(ticket, for: [.askConversations],
+                                endpoint: ServerEndpoint(baseURL: client.baseURL, token: client.token))
+        do {
+            let created = try await client.createAskConversation(
+                parentConversationId: ask.parentConversationID, folderId: folderId,
+                agentType: agent, title: title)
+            if created.folderId != folder?.id,
+               let landed = allFolders.first(where: { $0.id == created.folderId }) {
+                folder = landed
+            }
+            return created.conversationId
+        } catch {
+            capabilities.markUnsupported(route: "create_ask_conversation", after: error, sentUnder: ticket.snapshot)
+            throw error
+        }
+    }
+
+    /// "Convert to normal conversation" is on offer: this is an ask.
+    var canConvertAsk: Bool { canManageConversation && summary?.isAsk == true }
+    @Published private(set) var isConvertingAsk = false
+
+    /// Unlink this ask from its main conversation: it becomes an ordinary one
+    /// and shows in the lists.
+    func convertAskToRegular() async {
+        guard let id = conversationID, summary?.isAsk == true, !isConvertingAsk,
+              let capabilities, let ticket = capabilities.ticket() else { return }
+        isConvertingAsk = true
+        defer { isConvertingAsk = false }
+        do {
+            try capabilities.verify(ticket, for: [.askConversations],
+                                    endpoint: ServerEndpoint(baseURL: client.baseURL, token: client.token))
+            try await client.detachAskConversation(conversationId: id)
+            guard conversationID == id else { return }
+            summary?.kind = folder?.kind == .chat ? .chat : .regular
+            summary?.parentId = nil
+            notice = String(localized: "Converted to a normal conversation")
+            notifyConversationsChanged()
+            if let detail = try? await client.conversationDetail(id: id, tailTurns: Self.identityTurns),
+               conversationID == id {
+                summary = detail.summary
+            }
+        } catch {
+            capabilities.markUnsupported(route: "detach_ask_conversation", after: error, sentUnder: ticket.snapshot)
+            notice = String(localized: "Couldn't convert the conversation: \(Self.describe(error))")
+        }
+    }
+
     // MARK: - Errors
 
     private static func describe(_ error: Error) -> String {
@@ -4478,13 +5648,21 @@ extension SessionDetailViewModel {
             guard let self else { return }
             self.composer.adoptSnapshotCommands(snap.availableCommands)
             self.adoptForkSupport(status: snap.status, supported: snap.forkSupported)
+            if let conn = snap.connectionId ?? self.watcher.connectionID {
+                self.rewindReading = EditResend.reading(from: snap, connection: conn)
+            }
             self.adoptToolApprovals(snap.toolApprovals)
+        }
+        watcher.onInterrupted = { [weak self] conn in
+            self?.invalidateRewind(on: conn)
         }
         watcher.onEvent = { [weak self] event in
             guard let self else { return }
             switch event {
             case .availableCommands(let list): self.composer.adoptLiveCommands(list)
             case .forkSupported(let supported): self.forkSupported = supported
+            case .rewindSupported:
+                if let conn = self.watcher.connectionID { self.noteRewind(event, connection: conn) }
             // Answered from another client between turns: the call is in the
             // transcript already, and its row takes the chip.
             case .toolApproval(let approval): self.adoptToolApprovals([approval])
@@ -4494,7 +5672,10 @@ extension SessionDetailViewModel {
             case .sessionLoadFailed(let sessionId, let message, let code):
                 self.adoptSessionLoadFailure(sessionId: sessionId, message: message, code: code)
             // A turn this screen didn't send: followed as it happens.
-            case .statusChanged(.prompting), .userMessage: self.followForeignTurn()
+            case .userMessage(let messageID, _):
+                self.noteWatchedEcho(messageID)
+                self.followForeignTurn()
+            case .statusChanged(.prompting): self.followForeignTurn()
             case .backgroundActivity(_, let outOfTurn): self.noteOutOfTurn(outOfTurn)
             // Between turns an error is the verdict on something the user just
             // did (a goal control, a mode or option change): told.
@@ -4565,6 +5746,7 @@ extension SessionDetailViewModel {
     private func forgetWatchedConnection() {
         watcher.forget()
         runs.clear()
+        rewindReading = nil
     }
 
     // MARK: - Session banners
@@ -5138,5 +6320,51 @@ extension SessionDetailViewModel {
         guard allowProbe else { return nil }
         let probe = try? await client.describeAgentOptions(agentType: agentTypeForUI, workingDir: folder?.path)
         return probe?.availableCommands
+    }
+}
+
+// MARK: - Edit in flight
+
+/// One edited message on its way (`SessionDetailViewModel.editUserTurn`):
+/// what it replaces, the connection it may go to, and who hears the answer —
+/// exactly once.
+@MainActor
+final class EditSend {
+    let turnID: String
+    let conversationID: Int
+    /// The connection that reported it rewinds; the edit goes to no other.
+    let connection: String
+    let rewind: RewindTargetBody
+    let images: [ImageData]
+    /// The prompt id it goes out as — what its echo carries.
+    let clientMessageID: String
+    private var onFinish: ((EditResend.Outcome) -> Void)?
+
+    init(turnID: String, conversationID: Int, connection: String, rewind: RewindTargetBody,
+         images: [ImageData], clientMessageID: String, onFinish: @escaping (EditResend.Outcome) -> Void) {
+        self.turnID = turnID
+        self.conversationID = conversationID
+        self.connection = connection
+        self.rewind = rewind
+        self.images = images
+        self.clientMessageID = clientMessageID
+        self.onFinish = onFinish
+    }
+
+    /// Answer the sheet. Later answers are dropped.
+    func finish(_ outcome: EditResend.Outcome) {
+        let handler = onFinish
+        onFinish = nil
+        handler?(outcome)
+    }
+}
+
+/// An edit's connection is no longer the one that said it rewinds — or no
+/// longer says so. Nothing was sent.
+enum EditGateError: LocalizedError {
+    case connectionChanged
+
+    var errorDescription: String? {
+        String(localized: "The agent's connection changed. Try again.")
     }
 }

@@ -18,9 +18,9 @@ final class TagDefinitionsModel: ObservableObject {
     /// are a server's own, so another server's never resolve here.
     @Published private(set) var endpoint: String?
     /// Bumped by every read, so one that lands after a newer one is dropped.
-    private var generation = 0
+    @Published private var generation = 0
     /// When the tags were last read whole from ``endpoint``.
-    private var loadedAt: Date?
+    @Published private var loadedAt: Date?
 
     init() {}
 

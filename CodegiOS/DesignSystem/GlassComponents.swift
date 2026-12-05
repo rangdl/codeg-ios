@@ -6,11 +6,6 @@ import SwiftUI
 extension View {
     @ViewBuilder
     func codegGlassEffect<S: Shape>(tint: Color? = nil, in shape: S) -> some View {
-        // `glassEffect` only exists in the iOS 26 SDK, so `#available` alone is
-        // not enough: the branch still has to compile. Xcode 26 ships Swift 6.2;
-        // older toolchains (iOS 16/17 SDKs) fall straight through to the flat
-        // surface, which is the same thing an iOS 16–25 device renders.
-        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             if let tint {
                 self.glassEffect(.regular.tint(tint), in: shape)
@@ -18,107 +13,54 @@ extension View {
                 self.glassEffect(.regular, in: shape)
             }
         } else {
-            self.codegFlatGlassSurface(tint: tint, in: shape)
-        }
-        #else
-        self.codegFlatGlassSurface(tint: tint, in: shape)
-        #endif
-    }
+            self.background {
+                ZStack {
+                    shape.fill(Theme.bgElevated)
 
-    @ViewBuilder
-    private func codegFlatGlassSurface<S: Shape>(tint: Color?, in shape: S) -> some View {
-        self.background {
-            ZStack {
-                shape.fill(Theme.bgElevated)
-
-                if let tint {
-                    shape.fill(tint)
+                    if let tint {
+                        shape.fill(tint)
+                    }
                 }
+                .allowsHitTesting(false)
             }
-            .allowsHitTesting(false)
         }
     }
 
-    /// Variant accepting the styling decision as a value, for call sites that
-    /// pick tinted vs. plain dynamically (a ternary in the argument can't infer
-    /// a single type across the two `glassEffect` modifiers).
+    /// Uses native glass button styles on iOS 26 and the closest system button
+    /// styles on iOS 18–25.
     @ViewBuilder
-    func codegGlassEffect<S: Shape>(_ style: CodegGlassStyle, in shape: S) -> some View {
-        switch style {
-        case .plain:
-            codegGlassEffect(in: shape)
-        case .tinted(let color):
-            codegGlassEffect(tint: color, in: shape)
-        }
-    }
-
-    /// Uses native glass button styles on iOS 26 and a compact custom style on
-    /// iOS 16–25.
-    ///
-    /// iOS 16's `.bordered` / `.borderedProminent` impose a ~44pt minimum hit
-    /// height and their own capsule chrome. In the composer's bottom-aligned row,
-    /// a 44pt button next to a one-line field (≈41pt) made the row taller than the
-    /// field, so the composer grew and shoved the transcript up — "the + pushes
-    /// the content above, sometimes only half shows". The custom style sizes to the
-    /// label (the callers pin 26×26) and draws the circle itself, so the button's
-    /// box matches what it draws and the row stays one line tall.
-    @ViewBuilder
-    func codegGlassButtonStyle(prominent: Bool = false, tint: Color? = nil) -> some View {
-        // Same SDK constraint as `codegGlassEffect`: `.glass` / `.glassProminent`
-        // are iOS 26 SDK symbols and cannot be referenced from an older toolchain
-        // even inside `if #available`.
-        #if compiler(>=6.2)
+    func codegGlassButtonStyle(prominent: Bool = false) -> some View {
         if #available(iOS 26.0, *) {
-            if let tint {
-                if prominent { self.buttonStyle(.glassProminent).tint(tint) }
-                else { self.buttonStyle(.glass).tint(tint) }
-            } else if prominent {
+            if prominent {
                 self.buttonStyle(.glassProminent)
             } else {
                 self.buttonStyle(.glass)
             }
+        } else if prominent {
+            self.buttonStyle(.borderedProminent)
         } else {
-            self.buttonStyle(CodegCompactCircleButtonStyle(prominent: prominent, tint: tint))
+            self.buttonStyle(.bordered)
         }
-        #else
-        self.buttonStyle(CodegCompactCircleButtonStyle(prominent: prominent, tint: tint))
-        #endif
     }
 }
 
-/// iOS 16 fallback for ``codegGlassButtonStyle``: a circle sized to its label
-/// (no 44pt system minimum), filled for `prominent`, tinted for the rest. Keeps
-/// the composer row exactly as tall as the text field beside it.
-///
-/// Color: `prominent` fills with the explicit `tint` (or `Theme.accent`); the
-/// glyph otherwise inherits whatever `.tint(_:)` the caller set, via the
-/// `ShapeStyle.tint` shape style — the `\.tint` environment KEY is
-/// `package`-protected and can't be read directly in a `ButtonStyle`.
-private struct CodegCompactCircleButtonStyle: ButtonStyle {
-    let prominent: Bool
-    var tint: Color?
-    @Environment(\.isEnabled) private var isEnabled
+/// On iOS 26 this groups neighboring glass shapes so they can blend together.
+/// Earlier systems do not have an equivalent container, so content is rendered
+/// unchanged.
+struct CodegGlassEffectContainer<Content: View>: View {
+    var spacing: CGFloat?
+    @ViewBuilder var content: () -> Content
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(prominent ? AnyShapeStyle(Theme.onAccent)
-                                       : (tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tint)))
-            .background {
-                Circle().fill(prominent ? (tint ?? Theme.accent) : Theme.bgElevated)
+    @ViewBuilder
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content()
             }
-            .overlay {
-                if !prominent { Circle().strokeBorder(Theme.surfaceStroke, lineWidth: 0.5) }
-            }
-            .contentShape(Circle())
-            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
-            .animation(Theme.Motion.press, value: configuration.isPressed)
+        } else {
+            content()
+        }
     }
-}
-
-/// The styling a `codegGlassEffect` call wants, as a value.
-enum CodegGlassStyle {
-    case plain
-    case tinted(Color)
 }
 
 /// A Liquid Glass surface for cards and rows, with a faint hairline for
@@ -215,7 +157,7 @@ struct GlassRow<Content: View>: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .codegGlassEffect(
-                isSelected ? .tinted(Theme.accent.opacity(0.22)) : .plain,
+                tint: isSelected ? Theme.accent.opacity(0.22) : nil,
                 in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             )
             .hairlineBorder(cornerRadius, color: isSelected ? Theme.accent.opacity(0.45) : Theme.surfaceStroke)

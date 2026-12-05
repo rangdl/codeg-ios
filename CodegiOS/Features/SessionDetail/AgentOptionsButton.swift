@@ -68,6 +68,7 @@ struct AgentOptionsButton: View {
     var branch: SessionBranchConfig? = nil
 
     @State private var showSheet = false
+    @EnvironmentObject private var capabilities: ServerCapabilities?
     @Environment(\.locale) private var locale
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -82,8 +83,10 @@ struct AgentOptionsButton: View {
     /// The settings to summarize — only while the model holds THIS agent's
     /// catalog, so a draft that just switched agents shows the bare glyph rather
     /// than the previous agent's values.
+    /// Nothing either while an existing conversation's own selection hasn't
+    /// been read yet: the catalog's values are a fresh session's, not its.
     private var settings: [SessionSetting] {
-        guard options.agentType == agentType else { return [] }
+        guard options.agentType == agentType, !options.storedSelectionPending else { return [] }
         return options.sessionSettings(modeTitle: localized("Mode"))
     }
 
@@ -145,7 +148,12 @@ struct AgentOptionsButton: View {
             .presentationDetents([.medium, .large])
             .codegPresentationBackground(Theme.bg)
         }
+        .onChange(of: showSheet) { shown in
+            options.capabilities = capabilities
+            if shown { options.prepare(agentType: agentType, workingDir: workingDir) }
+        }
         .task(id: SummaryTrigger(agentType: agentType, workingDir: workingDir, isBusy: isBusy)) {
+            options.capabilities = capabilities
             // The sheet runs its own (fuller) load; mid-turn the values are about
             // to move anyway.
             guard !showSheet, !isBusy else { return }
@@ -238,7 +246,12 @@ private struct AgentOptionsSheet: View {
                             errorCard(message)
                         case .empty:
                             hint(Text("This agent has no configurable options."))
+                        case .awaitingConnection:
+                            hint(Text("Uses this conversation’s last settings. The actual values show once it’s connected."))
                         case .loaded:
+                            if options.storedSelectionPending {
+                                hint(Text("Uses this conversation’s last settings. The actual values show once it’s connected."))
+                            }
                             selectors
                         }
 
@@ -700,12 +713,13 @@ private struct SettingValueRow: View {
     let isBusy: Bool
 
     var body: some View {
-        let isSelected = value.value == choice.currentValue
+        let isSelected = value.value == choice.currentValue && options.showsSelection(setting.target)
         let applying = options.applying.contains(setting.target)
         OptionRow(
             title: value.name,
             subtitle: value.description,
             isRecommended: value.value == choice.recommendedValue,
+            effortRange: choice.effortRanges?[value.value],
             isSelected: isSelected,
             isApplying: applying && isSelected,
             disabled: isBusy || applying,
@@ -817,6 +831,8 @@ private struct OptionRow: View {
     let title: String
     let subtitle: String?
     var isRecommended = false
+    /// The model's reasoning-effort range ("Low–Max"), on the model list.
+    var effortRange: String? = nil
     let isSelected: Bool
     let isApplying: Bool
     let disabled: Bool
@@ -848,6 +864,12 @@ private struct OptionRow: View {
                             .foregroundStyle(Theme.textTertiary)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let effortRange {
+                        Text("Reasoning effort: \(effortRange)")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.textTertiary)
+                            .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 8)

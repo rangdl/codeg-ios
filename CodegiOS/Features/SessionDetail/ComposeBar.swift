@@ -88,7 +88,7 @@ struct ComposeBar: View {
     @State private var showPhotoPicker = false
     @State private var showFileImporter = false
     @State private var showCamera = false
-    @State private var presentedInsert: ComposeInsertModel.Source?
+    @StateObject private var presentedInsert: ComposeInsertModel.Source?
     /// The "+" dropdown, drawn in our own hierarchy instead of a native `Menu`.
     ///
     /// Measured on iOS 16 (see `docs/ios16-regression.md` #5): presenting a
@@ -143,27 +143,42 @@ struct ComposeBar: View {
                 )
             }
 
-            // iOS 26's `GlassEffectContainer` groups glass shapes so they blend;
-            // on 16 the shapes are flat fills, so a plain container is equivalent.
-            Group {
-                // The "+" panel and the input row live in a zero-spacing stack of
-                // their own, so opening the panel adds no height to the bar: the
-                // panel's row is zero-height and overflows upward. As a direct
-                // child of the outer stack it picked up the outer `spacing: 8` too,
-                // which nudged the transcript up every time the panel opened.
-                VStack(spacing: 0) {
-                    if showAddMenu {
-                        addMenuPanel
-                            .padding(.bottom, 8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            // Laid out in the layout as a row of its own *above*
-                            // the input row but at zero height, so the panel
-                            // overflows upward out of it. An `.overlay` with a
-                            // measured offset, and an `.alignmentGuide`, both left
-                            // it unfolding downwards behind the keyboard.
-                            .frame(height: 0, alignment: .bottom)
-                            .transition(.opacity)
-                    }
+            CodegGlassEffectContainer(spacing: 8) {
+                HStack(alignment: .bottom, spacing: 8) {
+                    addButton
+                    TextField("Message", text: $text, selection: $selection,
+                              prompt: offeredSuggestion.map { Text(verbatim: $0) }, axis: .vertical)
+                        // The inline menu's keys first: it ignores them while
+                        // closed, which leaves Tab to the predicted prompt below.
+                        .onKeyPress(keys: [.upArrow, .downArrow, .return, .tab, .escape]) { press in
+                            handleSuggestionKey(press)
+                        }
+                        .textInputAutocapitalization(.sentences)
+                        // A suggestion is a placeholder, not a draft: two lines at most.
+                        .lineLimit(offeredSuggestion == nil ? 1...6 : 1...2)
+                        .onKeyPress(keys: [.tab], phases: .down) { press in
+                            guard press.modifiers.isEmpty, offeredSuggestion != nil else { return .ignored }
+                            useSuggestion()
+                            return .handled
+                        }
+                        // Match the transcript body so the text you type reads at
+                        // the same size as the reply it produces (was `.callout`,
+                        // visibly smaller than the messages).
+                        .font(Theme.Typography.messageBody)
+                        .foregroundStyle(Theme.textPrimary)
+                        .tint(Theme.accent)
+                        .focused($focused)
+                        .padding(.horizontal, 16)
+                        .padding(.trailing, offeredSuggestion == nil ? 0 : 44)
+                        .padding(.vertical, 10)
+                        .overlay(alignment: .trailing) {
+                            if offeredSuggestion != nil { useSuggestionButton }
+                        }
+                        // `xl` radius clamps to a capsule while the field is one
+                        // line (rhyming with the round +/send buttons) and relaxes
+                        // to a rounded rect as it grows — no hard switch needed.
+                        .codegGlassEffect(in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
+                        .hairlineBorder(Theme.Radius.xl)
 
                     HStack(alignment: .bottom, spacing: 8) {
                         addButton
@@ -381,7 +396,7 @@ struct ComposeBar: View {
                                prominent: false,
                                tint: Theme.textSecondary)
         }
-        .buttonStyle(.plain)
+        .codegGlassButtonStyle()
         .clipShape(Circle())
         .accessibilityLabel("Add or insert")
     }
@@ -451,7 +466,8 @@ struct ComposeBar: View {
                 Button(action: onStop) {
                     ComposeCircleGlyph(systemImage: "stop.fill", prominent: true, tint: Theme.danger)
                 }
-                .buttonStyle(.plain)
+                .codegGlassButtonStyle(prominent: true)
+                .tint(Theme.danger)
                 .clipShape(Circle())
                 .accessibilityLabel("Stop")
                 if hasContent {
@@ -464,7 +480,8 @@ struct ComposeBar: View {
             Button(action: send) {
                 ComposeCircleGlyph(systemImage: "arrow.up", prominent: true, tint: Theme.accent)
             }
-            .buttonStyle(.plain)
+            .codegGlassButtonStyle(prominent: true)
+            .tint(Theme.accent)
             .clipShape(Circle())
             .disabled(!hasContent)
             .opacity(hasContent ? 1 : 0.5)
@@ -513,8 +530,34 @@ struct ComposeBar: View {
     /// menu, so the composer's inset stays intact.
     @ViewBuilder
     private var queueButton: some View {
-        Button(action: send) {
-            ComposeCircleGlyph(systemImage: "arrow.up", prominent: true, tint: Theme.accent)
+        if canSteerDraft {
+            Menu {
+                Button(action: steer) {
+                    Label(steerChannel == .pull ? LocalizedStringKey("Send note for next check") : LocalizedStringKey("Insert into current turn"),
+                          systemImage: steerChannel == .pull ? "clock" : "bolt.fill")
+                }
+                Button(action: send) {
+                    Label("Queue message", systemImage: "text.line.last.and.arrowtriangle.forward")
+                }
+            } label: {
+                sendGlyph
+            } primaryAction: {
+                send()
+            }
+            .codegGlassButtonStyle(prominent: true)
+            .tint(Theme.accent)
+            .clipShape(Circle())
+            .accessibilityLabel("Queue message")
+        } else {
+            Button(action: send) {
+                sendGlyph
+            }
+            .codegGlassButtonStyle(prominent: true)
+            .tint(Theme.accent)
+            .clipShape(Circle())
+            .disabled(isSteering)
+            .opacity(isSteering ? 0.5 : 1)
+            .accessibilityLabel("Queue message")
         }
         .buttonStyle(.plain)
         .clipShape(Circle())

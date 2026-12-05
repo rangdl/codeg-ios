@@ -22,8 +22,8 @@ final class ReplyFoldStore: ObservableObject {
     @Published private(set) var epoch = 0
     /// The agent has started replying since the last send.
     @Published private(set) var armed = false
-    private var roundOpen = true
-    private var manual: [String: (epoch: Int, open: Bool)] = [:]
+    @Published private var roundOpen = true
+    @Published private var manual: [String: (epoch: Int, open: Bool)] = [:]
 
     /// The user sent: a new round begins, and every reply above it folds.
     func beginRound() {

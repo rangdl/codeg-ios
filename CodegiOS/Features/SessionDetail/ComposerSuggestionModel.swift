@@ -128,7 +128,7 @@ final class ComposerSuggestionModel: ObservableObject {
 
     // MARK: Injected by the owner
 
-    var context: () -> Context = { Context(agent: .claudeCode, workspaceRoot: nil) }
+    @Published var context: () -> Context = { Context(agent: .claudeCode, workspaceRoot: nil) }
     /// The agent's commands from wherever this screen can read them (live
     /// connection, conversation snapshot, or — with `allowProbe` — a probe
     /// agent). Nil when no source had any.
@@ -156,11 +156,11 @@ final class ComposerSuggestionModel: ObservableObject {
     @Published private var highlightedIndex = 0
     /// The tab the user picked, or nil to follow the first non-empty one.
     @Published private var pinnedTab: MentionTab?
-    private var lastText = ""
-    private var lastCaret: Int?
+    @Published private var lastText = ""
+    @Published private var lastCaret: Int?
     /// Closed (Escape, or a pick) on this exact text: stays closed until the
     /// text changes, so a caret move cannot reopen it.
-    private var closedOnText: String?
+    @Published private var closedOnText: String?
 
     // MARK: Mentions in the draft
 
@@ -176,8 +176,8 @@ final class ComposerSuggestionModel: ObservableObject {
     @Published private var commandFetches: [String: Int] = [:]
     /// Keys this screen already asked about, per mode (`true` = probe allowed),
     /// so a `/` that found nothing does not ask again on every keystroke.
-    private var commandsAsked: [Bool: Set<String>] = [:]
-    private var skillsScanned: Set<String> = []
+    @Published private var commandsAsked: [Bool: Set<String>] = [:]
+    @Published private var skillsScanned: Set<String> = []
     /// Observed: the agents tab shows "Searching…" while it is set and no list
     /// has arrived, and must stop when a failed request clears it. `@Published`
     /// so setting/clearing it repaints that row (see `highlightedIndex`).
@@ -199,11 +199,11 @@ final class ComposerSuggestionModel: ObservableObject {
     @Published private var fileResult: FileResult?
     /// One consumer per screen; the generation strictly increases on it.
     private let consumerID = UUID().uuidString
-    private var fileGeneration: UInt64 = 0
-    private var fileSearchTask: Task<Void, Never>?
-    private var fileQueryRequested: (root: String, query: String)?
+    @Published private var fileGeneration: UInt64 = 0
+    @Published private var fileSearchTask: Task<Void, Never>?
+    @Published private var fileQueryRequested: (root: String, query: String)?
     /// The search the server may still be running — what closing cancels.
-    private var fileSearchOutstanding: WorkspaceSearchRequest?
+    @Published private var fileSearchOutstanding: WorkspaceSearchRequest?
 
     private static let fileDebounce: Duration = .milliseconds(150)
     /// Rows per group (web `MAX_PER_GROUP`); the server is asked for one more.

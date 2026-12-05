@@ -83,14 +83,17 @@ struct CodegClient: Sendable {
         try await postJSON("list_open_folder_details", EmptyBody(), session: Self.readSession)
     }
 
-    /// Conversations, optionally filtered by folder / status / search text.
+    /// Conversations, optionally filtered by folder / status / search text —
+    /// without the personal assistant's dispatched work (`isAssistantWork`).
+    /// This is the one entry point every list reads (Chats, Activity, project
+    /// counts and detail, search), so it is filtered here, once.
     func listConversations(
         folderIds: [Int]? = nil,
         status: String? = nil,
         search: String? = nil,
         sortBy: String? = nil
     ) async throws -> [ConversationSummary] {
-        try await postJSON("list_all_conversations", ListConversationsBody(
+        let data = try await send("list_all_conversations", body: ListConversationsBody(
             folderIds: folderIds,
             agentType: nil,
             search: search,
@@ -98,6 +101,16 @@ struct CodegClient: Sendable {
             status: status,
             includeChildren: nil
         ), session: Self.readSession)
+        return try Self.listedConversations(from: data)
+    }
+
+    /// `list_all_conversations`' answer as the lists show it: every row but
+    /// the personal assistant's work.
+    static func listedConversations(from data: Data) throws -> [ConversationSummary] {
+        let all: [ConversationSummary]
+        do { all = try CodegJSON.decoder.decode([ConversationSummary].self, from: data) }
+        catch { throw APIError.decoding(String(describing: error)) }
+        return all.filter { !$0.isAssistantWork }
     }
 
     /// Session detail incl. message history.
@@ -235,16 +248,41 @@ struct CodegClient: Sendable {
         workingDir: String?,
         sessionId: String?,
         preferredModeId: String? = nil,
-        preferredConfigValues: [String: String]? = nil
+        preferredConfigValues: [String: String]? = nil,
+        conversationId: Int? = nil
     ) async throws -> String {
-        let data = try await send("acp_connect", body: ConnectBody(
+        let data = try await send("acp_connect", body: Self.connectBody(
             agentType: agentType,
             workingDir: workingDir,
             sessionId: sessionId,
             preferredModeId: preferredModeId,
-            preferredConfigValues: preferredConfigValues
+            preferredConfigValues: preferredConfigValues,
+            conversationId: conversationId
         ))
         return try Self.decodeConnectionID(data)
+    }
+
+    /// `acp_connect`'s body. `conversationId` goes out whenever the
+    /// conversation has a server row — unconditionally: a server before 0.48
+    /// ignores it, a newer one restores the conversation's own selection from
+    /// it (`resolve_connect_selection_tx`). The server reads 0 / negative as
+    /// none, so only a real id is sent.
+    static func connectBody(
+        agentType: AgentType,
+        workingDir: String?,
+        sessionId: String?,
+        preferredModeId: String?,
+        preferredConfigValues: [String: String]?,
+        conversationId: Int?
+    ) -> ConnectBody {
+        ConnectBody(
+            agentType: agentType,
+            workingDir: workingDir,
+            sessionId: sessionId,
+            preferredModeId: preferredModeId,
+            preferredConfigValues: preferredConfigValues,
+            conversationId: conversationId.flatMap { $0 > 0 ? $0 : nil }
+        )
     }
 
     /// Send a prompt to a live connection. The reply streams over the WebSocket.
@@ -253,14 +291,16 @@ struct CodegClient: Sendable {
         blocks: [PromptInputBlock],
         folderId: Int?,
         conversationId: Int?,
-        clientMessageId: String?
+        clientMessageId: String?,
+        rewind: RewindTargetBody? = nil
     ) async throws {
         _ = try await send("acp_prompt", body: PromptBody(
             connectionId: connectionId,
             blocks: blocks,
             folderId: folderId,
             conversationId: conversationId,
-            clientMessageId: clientMessageId
+            clientMessageId: clientMessageId,
+            rewind: rewind
         ))
     }
 
@@ -359,6 +399,16 @@ struct CodegClient: Sendable {
         return try Self.decodeSnapshot(data)
     }
 
+    /// A connection's live state as its stream's attach would give it (nil when
+    /// the connection is gone) — what tells whether a prompt whose answer was
+    /// lost is the one it is running (`pending_user_message`).
+    func liveSnapshot(connectionId: String) async throws -> LiveSessionSnapshot? {
+        let data = try await send("acp_get_session_snapshot", body: ConnectionIdBody(connectionId: connectionId))
+        if Self.isJSONNull(data) { return nil }
+        do { return try CodegJSON.decoder.decode(LiveSessionSnapshot.self, from: data) }
+        catch { throw APIError.decoding(String(describing: error)) }
+    }
+
     /// The goal-control vocabulary `connectionId`'s adapter advertises, read
     /// off its live snapshot: nil while still undecided (or the connection is
     /// gone). See ``GoalActions``.
@@ -405,8 +455,25 @@ struct CodegClient: Sendable {
     }
 
     /// Experts/skills linked to an agent, for the "+" menu's Expert Skills list.
+    ///
+    /// codeg no longer has a "list for one agent" endpoint: `experts_list_for_agent`
+    /// was removed server-side when the web folded expert skills into its slash
+    /// menus, so posting to it fails (501 in web/server mode). Its result is
+    /// rebuilt from two calls that remain: the global catalog plus the bulk
+    /// per-(expert, agent) link-status snapshot, keeping only the entries
+    /// `linked_to_codeg` for THIS agent — the same check the removed command
+    /// made, and the web's own fallback in `use-enabled-skill-ids.ts`.
     func experts(agentType: AgentType) async throws -> [ExpertListItem] {
-        try await postJSON("experts_list_for_agent", AgentTypeBody(agentType: agentType))
+        async let catalog = builtInExperts()
+        async let statuses = expertsAllInstallStatuses()
+        let linkedIDs = Set(
+            try await statuses
+                .filter { $0.agentType == agentType && $0.state == .linkedToCodeg }
+                .map(\.expertId)
+        )
+        // An expert whose name a skill of the user's own holds isn't the
+        // built-in one, whatever the link says.
+        return try await catalog.filter { linkedIDs.contains($0.id) && !$0.nameTaken }
     }
 
     /// The global built-in expert catalog (`experts_list`). Agent-linked experts
@@ -414,6 +481,14 @@ struct CodegClient: Sendable {
     /// deciding whether to replace an existing expert mention in the draft.
     func builtInExperts() async throws -> [ExpertListItem] {
         try await postJSON("experts_list", EmptyBody())
+    }
+
+    /// Bulk (expert, agent) link-status snapshot for the built-in experts. The
+    /// web merges this with the office-tools/science snapshots (when the newer
+    /// `skills_inventory` is unavailable); this app only lists built-in experts,
+    /// so no merge is needed here.
+    func expertsAllInstallStatuses() async throws -> [ExpertInstallStatus] {
+        try await postJSON("experts_list_all_install_statuses", EmptyBody())
     }
 
     // MARK: - Core request plumbing
@@ -453,6 +528,12 @@ struct CodegClient: Sendable {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
+            // The caller's task was cancelled (a screen left): that is not a
+            // network failure, and must not be handled as one — a send rolls
+            // back on a failure, but not on its own cancellation.
+            if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
+                throw CancellationError()
+            }
             throw APIError.transport((error as? URLError)?.localizedDescription ?? error.localizedDescription)
         }
 
@@ -460,19 +541,7 @@ struct CodegClient: Sendable {
             throw APIError.transport("Malformed response")
         }
         guard (200..<300).contains(http.statusCode) else {
-            if http.statusCode == 401 { throw APIError.unauthorized }
-            let parsed = try? CodegJSON.decoder.decode(ServerError.self, from: data)
-            // 409 is ALSO `already_exists` (a tag name taken in its scope, …):
-            // that one keeps the server's own words instead of reading as a
-            // running turn.
-            if (http.statusCode == 409 && parsed?.code != "already_exists") || parsed?.code == "turn_in_progress" {
-                throw APIError.turnInProgress
-            }
-            throw APIError.server(
-                status: http.statusCode,
-                code: parsed?.code,
-                message: parsed?.message ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
-            )
+            throw APIError.from(status: http.statusCode, body: data)
         }
         return data
     }

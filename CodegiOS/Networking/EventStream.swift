@@ -78,6 +78,11 @@ enum WSServerMessage: Decodable, Sendable {
 /// `frames`. Lifecycle: `start()` → await `.ready` → `attach(...)` → consume
 /// `.event` frames → `close()`. Reconnection is the caller's responsibility
 /// (Phase 1 reconnects by creating a fresh stream).
+///
+/// The socket multiplexes the attach protocol (`{type, …}`) with the legacy
+/// global firehose (`{channel, payload}`, `web/ws.rs`) that every socket gets.
+/// Only a stream opened with `deliversChannels` (the `ServerEventHub`) passes
+/// firehose frames on as `.channel`; a session's stream never sees one.
 final class EventStream: @unchecked Sendable {
     enum Frame: Sendable {
         case ready
@@ -86,6 +91,8 @@ final class EventStream: @unchecked Sendable {
         case event(EventEnvelope)
         case detached(reason: String)
         case pong
+        /// A firehose frame other than `__ready__`, payload keys verbatim.
+        case channel(name: String, payload: JSONValue)
         case closed(reason: String?)
         /// A legacy global `{channel, payload}` event. Only delivered when the
         /// stream was created with `captureAppEvents: true` (the agent-install
@@ -101,6 +108,7 @@ final class EventStream: @unchecked Sendable {
     private let lock = NSLock()
     private var task: URLSessionWebSocketTask?
     private var isClosed = false
+    private let deliversChannels: Bool
 
     /// Dedicated session for the long-lived event socket. `URLSession.shared`'s
     /// default `timeoutIntervalForRequest` (60s) is an *inactivity* timeout that,
@@ -124,29 +132,15 @@ final class EventStream: @unchecked Sendable {
     /// the socket is gone, and we surface that as a `.closed` frame.
     private static let pingInterval: TimeInterval = 20
 
-    /// The largest single WebSocket message we will accept.
-    ///
-    /// `URLSessionWebSocketTask.maximumMessageSize` defaults to **1 MiB**, and
-    /// `receive` FAILS (surfaced as `kNWErrorDomainPOSIX 40 · "Message too long"`,
-    /// i.e. `EMSGSIZE`) once a message exceeds it. A session stream is not a
-    /// chat: right after `attach` the server answers with a `snapshot` / `replay`
-    /// that can carry a long transcript plus a running background task's every
-    /// step and tool output — routinely past 1 MiB, and unbounded in principle.
-    /// The failure landed on the send path (the `openStream` attach handshake
-    /// never completed), so a user in a busy session saw "Network error: …
-    /// Message too long" when sending. Raised well past any realistic snapshot.
-    static let maxIncomingMessageSize = 64 * 1024 * 1024   // 64 MiB
-
-    /// Whether legacy global `{channel,payload}` frames are decoded and yielded.
-    /// Off for session streams: the firehose carries unrelated app events, and
-    /// decoding every payload on every conversation socket is wasted work.
-    private let captureAppEvents: Bool
-
-    init(baseURL: URL, token: String, session: URLSession = EventStream.streamSession,
-         captureAppEvents: Bool = false) {
-        self.captureAppEvents = captureAppEvents
+    init(
+        baseURL: URL,
+        token: String,
+        session: URLSession = EventStream.streamSession,
+        deliversChannels: Bool = false
+    ) {
         self.token = token
         self.session = session
+        self.deliversChannels = deliversChannels
         self.url = EventStream.websocketURL(from: baseURL)
         var captured: AsyncStream<Frame>.Continuation!
         self.frames = AsyncStream(bufferingPolicy: .unbounded) { captured = $0 }
@@ -255,32 +249,36 @@ final class EventStream: @unchecked Sendable {
         case .data(let d): data = d
         @unknown default: return
         }
-        decode(data)
+        ingest(data)
     }
 
-    private func decode(_ data: Data) {
-        // The socket multiplexes the legacy firehose ({channel, payload}) with
-        // the attach protocol ({type, ...}). Route on which key is present.
+    /// Yield the frame in `data`, if it is one this stream passes on
+    /// (internal so tests can feed frames without a socket).
+    func ingest(_ data: Data) {
+        guard let frame = Self.parseFrame(data) else { return }
+        if case .channel = frame, !deliversChannels { return }
+        continuation.yield(frame)
+    }
+
+    /// Parse one text frame. Routes on which key is present: `channel` (the
+    /// legacy firehose, `__ready__` included) or `type` (the attach protocol).
+    /// Nil for anything unrecognized.
+    static func parseFrame(_ data: Data) -> Frame? {
         if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             if let channel = obj["channel"] as? String {
-                if channel == "__ready__" { continuation.yield(.ready); return }
-                // Session streams drop the rest of the firehose; the install
-                // monitor asks for it explicitly.
-                if captureAppEvents, let payload = obj["payload"] {
-                    continuation.yield(.appEvent(channel: channel, payload: AnyJSON(any: payload)))
-                }
-                return
+                if channel == "__ready__" { return .ready }
+                return .channel(name: channel, payload: JSONValue(jsonObject: obj["payload"] ?? NSNull()))
             }
-            guard obj["type"] is String else { return }
+            guard obj["type"] is String else { return nil }
         }
-        guard let message = try? CodegJSON.decoder.decode(WSServerMessage.self, from: data) else { return }
+        guard let message = try? CodegJSON.decoder.decode(WSServerMessage.self, from: data) else { return nil }
         switch message {
-        case .snapshot(let snapshot): continuation.yield(.snapshot(snapshot))
-        case .replay(let events): continuation.yield(.replay(events))
-        case .event(let envelope): continuation.yield(.event(envelope))
-        case .detached(let reason): continuation.yield(.detached(reason: reason))
-        case .pong: continuation.yield(.pong)
-        case .unknown: break
+        case .snapshot(let snapshot): return .snapshot(snapshot)
+        case .replay(let events): return .replay(events)
+        case .event(let envelope): return .event(envelope)
+        case .detached(let reason): return .detached(reason: reason)
+        case .pong: return .pong
+        case .unknown: return nil
         }
     }
 
@@ -294,10 +292,19 @@ final class EventStream: @unchecked Sendable {
     }
 
     static func websocketURL(from baseURL: URL) -> URL {
-        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        components?.scheme = (baseURL.scheme == "https") ? "wss" : "ws"
-        components?.path = "/ws/events"
+        // Append the endpoint to the configured server URL so deployments under
+        // a reverse-proxy path (e.g. https://host/codeg) keep their base path.
+        let endpointURL = baseURL
+            .appendingPathComponent("ws")
+            .appendingPathComponent("events")
+        var components = URLComponents(url: endpointURL, resolvingAgainstBaseURL: false)
+        // Schemes are case-insensitive and `ServerProfile.baseURL` keeps the
+        // typed case, so a pasted "HTTPS://…" must still upgrade to TLS rather
+        // than send the bearer token over plaintext ws://.
+        components?.scheme = (baseURL.scheme?.lowercased() == "https") ? "wss" : "ws"
+        // The endpoint takes no query, and RFC 6455 §3 forbids fragments in ws URIs.
         components?.query = nil
-        return components?.url ?? baseURL
+        components?.fragment = nil
+        return components?.url ?? endpointURL
     }
 }

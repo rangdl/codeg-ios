@@ -62,7 +62,7 @@ final class MentionInsertModel: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var references: [MentionReference] = []
 
-    private var task: Task<Void, Never>?
+    @Published private var task: Task<Void, Never>?
 
     /// Load every group. Called from the sheet's `.task`, which re-runs whenever
     /// the sheet is presented, so re-opening refreshes the lists (the web's

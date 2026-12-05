@@ -387,8 +387,8 @@ final class ChatChannelDetailModel: ObservableObject {
 
     // MARK: - Enable toggle (coalescing serial sender)
 
-    private var enabledSaving = false
-    private var enabledPending: Bool?
+    @Published private var enabledSaving = false
+    @Published private var enabledPending: Bool?
 
     func setEnabled(_ on: Bool) {
         channel = channel.with(enabled: on)   // optimistic

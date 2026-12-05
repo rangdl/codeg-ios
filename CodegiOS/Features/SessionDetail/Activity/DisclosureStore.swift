@@ -30,9 +30,9 @@ import Combine
 /// Main-thread only, like the views that read it. Not actor-annotated, so the
 /// nonisolated ``DisclosureChoice`` property wrapper can read it as it draws.
 final class DisclosureStore: ObservableObject {
-    private var entries: [String: DisclosureEntry] = [:]
+    @Published private var entries: [String: DisclosureEntry] = [:]
     /// Bumped when a key is chosen for the first time.
-    private var added = 0
+    @Published private var added = 0
 
     /// The reader's choice for `key`, or nil while they have made none.
     func choice(_ key: String) -> Bool? {

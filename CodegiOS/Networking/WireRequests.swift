@@ -111,6 +111,11 @@ struct ConnectBody: Encodable, Sendable {
     /// reporting state). Omitted when nil. See `SelectorPrefsStore`.
     var preferredModeId: String?
     var preferredConfigValues: [String: String]?
+    /// The conversation's server row, when it has one (codeg ≥ 0.48 keeps
+    /// each conversation's own mode / model / options on it and restores
+    /// them, ignoring the preferred* above; older servers ignore the key).
+    /// Nil for a draft — omitted.
+    var conversationId: Int?
 }
 
 struct PromptBody: Encodable, Sendable {
@@ -119,6 +124,35 @@ struct PromptBody: Encodable, Sendable {
     var folderId: Int?
     var conversationId: Int?
     var clientMessageId: String?
+    /// "Edit and resend" (codeg 0.49): cut the agent's session back to just
+    /// before this message, then admit `blocks` in its place, in one step.
+    /// Omitted (not null) on every other prompt. An older server IGNORES the
+    /// key and sends the blocks as a new message — so it goes out only on a
+    /// connection that reported `rewind_supported` (``EditResend``).
+    var rewind: RewindTargetBody? = nil
+}
+
+/// `acp_prompt`'s `rewind` (Rust `RewindTarget`, camelCase).
+struct RewindTargetBody: Encodable, Equatable, Sendable {
+    /// The message's `agent_message_id`.
+    let agentMessageId: String
+    /// The ORIGINAL message's text — its text blocks joined with "\n" — which
+    /// the server checks against its own parse (whitespace runs collapsed).
+    let text: String
+}
+
+/// Body for `create_ask_conversation` (codeg 0.49).
+struct CreateAskConversationBody: Encodable, Sendable {
+    let parentConversationId: Int
+    /// The folder the ask's agent runs in: the main conversation's.
+    let folderId: Int
+    let agentType: AgentType
+    var title: String?
+}
+
+/// Body for `list_ask_conversations`.
+struct ParentConversationBody: Encodable, Sendable {
+    let parentConversationId: Int
 }
 
 struct ConnectionIdBody: Encodable, Sendable {
@@ -178,7 +212,8 @@ struct DescribeAgentOptionsBody: Encodable, Sendable {
     var workingDir: String?
 }
 
-/// Body for `experts_list_for_agent` — the agent whose linked experts to list.
+/// Body for agent-scoped calls that take only the agent (`acp_clear_binary_cache`,
+/// `acp_detect_agent_local_version`).
 /// camelCase key (`agentType`), encoded as-is.
 struct AgentTypeBody: Encodable, Sendable {
     let agentType: AgentType
@@ -249,8 +284,52 @@ struct CloneRepositoryBody: Encodable, Sendable {
     var credentials: GitCredentials?
 }
 
-/// Error envelope returned by the server on non-2xx (`{code, message}`).
-struct ServerError: Decodable, Sendable {
-    let code: String?
-    let message: String?
+/// Error envelope returned by the server on non-2xx: Rust `AppCommandError`,
+/// `{code, message, detail?, i18n_key?, i18n_params?}` (`app_error.rs`), or the
+/// router's own `{code: "not_implemented", message}` for a route it doesn't
+/// have. Read off the raw JSON tree by the server's own key names — not through
+/// the snake_case-converting decoder — so `i18n_params` and the keys inside it
+/// are exactly what the server wrote.
+struct ServerError: Equatable, Sendable {
+    var code: String?
+    var message: String?
+    var detail: String?
+    var i18nKey: String?
+    /// Pre-stringified on the server (`BTreeMap<String, String>`); a stray
+    /// number or bool is stringified here rather than dropped.
+    var i18nParams: [String: String]?
+
+    /// `i18n_params.code` — the stable refusal code (`id_taken`, …).
+    var reason: String? { i18nParams?["code"] }
+    /// `i18n_params.detail` — what the refusal names (a path, an agent, …).
+    var reasonDetail: String? { i18nParams?["detail"] }
+
+    /// The envelope in `body`, or nil when it isn't a JSON object (a proxy's
+    /// HTML error page, an empty body). Fields of the wrong type read as absent.
+    static func parse(_ body: Data) -> ServerError? {
+        guard !body.isEmpty,
+              let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        else { return nil }
+        var params: [String: String]?
+        if let raw = object["i18n_params"] as? [String: Any] {
+            params = raw.compactMapValues(Self.text)
+        }
+        return ServerError(
+            code: object["code"] as? String,
+            message: object["message"] as? String,
+            detail: object["detail"] as? String,
+            i18nKey: object["i18n_key"] as? String,
+            i18nParams: params
+        )
+    }
+
+    private static func text(_ value: Any) -> String? {
+        switch value {
+        case let string as String: return string
+        case let number as NSNumber:
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "true" : "false" }
+            return number.stringValue
+        default: return nil
+        }
+    }
 }
