@@ -87,7 +87,7 @@ struct McpSettingsView: View {
     private func list(_ inventory: McpModel) -> some View {
         ScrollView {
             LazyVStack(spacing: 10) {
-                writeTicket == nil {
+                if writeTicket == nil {
                     ServerVersionNotice(capabilities: capabilities, scope: .all)
                 }
                 if let error = model.refreshError {
@@ -250,7 +250,7 @@ struct McpServerDetailView: View {
             if let inventory = model.model, let server = inventory.server(key) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        writeTicket == nil {
+                        if writeTicket == nil {
                             ServerVersionNotice(capabilities: capabilities, scope: .all)
                         }
                         McpRowFailureBanners(model: model, key: key)
