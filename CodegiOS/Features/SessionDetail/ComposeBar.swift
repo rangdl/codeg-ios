@@ -60,6 +60,10 @@ struct ComposeBar: View {
     /// False once the screen is going away: the field then refuses to become
     /// first responder, so nothing can re-raise the keyboard mid-transition.
     @State private var allowsFocus = true
+    /// Whether the field had focus when a swipe-back began, so an aborted
+    /// swipe (let go mid-drag, screen springs back) can hand the keyboard back
+    /// instead of leaving it gone.
+    @State private var focusBeforePop = false
     /// Bumped when the suggestion is taken, for its selection tick.
     @State private var suggestionHaptic = 0
     /// The field's caret as a UTF-16 offset, read for the inline triggers and
@@ -83,6 +87,14 @@ struct ComposeBar: View {
     /// refuses a second copy (a reference is context; pointing at the same file
     /// twice adds nothing).
     @State private var stagedReferenceURIs: Set<String> = []
+    /// The "+" dropdown, drawn in our own hierarchy instead of a native `Menu`.
+    ///
+    /// Measured on iOS 16 (see `docs/ios16-regression.md` #5): presenting a
+    /// `Menu` corrupts SwiftUI's keyboard avoidance for the whole screen — with
+    /// the keyboard up the transcript's slot dropped 499 → 306, and with the
+    /// keyboard dismissed it stayed at 535 instead of ~874. That leftover band
+    /// above the bar is the white flash seen when the keyboard goes down.
+    @State private var showAddMenu = false
 
     private var hasText: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -123,41 +135,53 @@ struct ComposeBar: View {
                 )
             }
 
-            CodegGlassEffectContainer(spacing: 8) {
-                HStack(alignment: .bottom, spacing: 8) {
-                    addButton
-                    ComposerTextView(text: $text,
-                                     caret: $caretUTF16,
-                                     pendingText: $pendingText,
-                                     pendingCaret: $pendingCaret,
-                                     isFocused: $focused,
-                                     font: UIFont.preferredFont(forTextStyle: .body),
-                                     lineLimit: offeredSuggestion == nil ? 1...6 : 1...2,
-                                     onEdit: { newText, newCaret, isFocused in
-                                         suggestions?.update(text: newText, caretUTF16: newCaret, focused: isFocused)
-                                     },
-                                     allowsFocus: allowsFocus)
-                        .textInputAutocapitalization(.sentences)
-                        // Match the transcript body so the text you type reads at
-                        // the same size as the reply it produces (was `.callout`,
-                        // visibly smaller than the messages).
-                        .font(Theme.Typography.messageBody)
-                        .foregroundStyle(Theme.textPrimary)
-                        .tint(Theme.accent)
-                        .padding(.horizontal, 16)
-                        .padding(.trailing, offeredSuggestion == nil ? 0 : 44)
-                        .padding(.vertical, 10)
-                        .overlay(alignment: .trailing) {
-                            if offeredSuggestion != nil { useSuggestionButton }
-                        }
-                        // `xl` radius clamps to a capsule while the field is one
-                        // line (rhyming with the round +/send buttons) and relaxes
-                        // to a rounded rect as it grows — no hard switch needed.
-                        .codegGlassEffect(in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
-                        .hairlineBorder(Theme.Radius.xl)
-
-                    actionButton
+            // The "+" panel and the input row live in a zero-spacing stack of
+            // their own, so opening the panel adds no height to the bar: the
+            // panel's row is zero-height and overflows upward.
+            VStack(spacing: 0) {
+                if showAddMenu {
+                    addMenuPanel
+                        .padding(.bottom, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(height: 0, alignment: .bottom)
+                        .transition(.opacity)
                 }
+                CodegGlassEffectContainer(spacing: 8) {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        addButton
+                        ComposerTextView(text: $text,
+                                         caret: $caretUTF16,
+                                         pendingText: $pendingText,
+                                         pendingCaret: $pendingCaret,
+                                         isFocused: $focused,
+                                         font: UIFont.preferredFont(forTextStyle: .body),
+                                         lineLimit: offeredSuggestion == nil ? 1...6 : 1...2,
+                                         onEdit: { newText, newCaret, isFocused in
+                                             suggestions?.update(text: newText, caretUTF16: newCaret, focused: isFocused)
+                                         },
+                                         allowsFocus: allowsFocus)
+                            .textInputAutocapitalization(.sentences)
+                            // Match the transcript body so the text you type reads at
+                            // the same size as the reply it produces (was `.callout`,
+                            // visibly smaller than the messages).
+                            .font(Theme.Typography.messageBody)
+                            .foregroundStyle(Theme.textPrimary)
+                            .tint(Theme.accent)
+                            .padding(.horizontal, 16)
+                            .padding(.trailing, offeredSuggestion == nil ? 0 : 44)
+                            .padding(.vertical, 10)
+                            .overlay(alignment: .trailing) {
+                                if offeredSuggestion != nil { useSuggestionButton }
+                            }
+                            // `xl` radius clamps to a capsule while the field is one
+                            // line (rhyming with the round +/send buttons) and relaxes
+                            // to a rounded rect as it grows — no hard switch needed.
+                            .codegGlassEffect(in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
+                            .hairlineBorder(Theme.Radius.xl)
+
+                        actionButton
+                }
+            }
             }
         }
         // Idle, the bar floats as a narrower pill (36pt side margins) so it reads
@@ -214,9 +238,68 @@ struct ComposeBar: View {
         // The inline `/`·`$`·`@` triggers read the text before the caret.
         .onChange(of: text) { _ in refreshSuggestions() }
         .onChange(of: caretUTF16) { _ in refreshSuggestions() }
-        .onChange(of: focused) { _ in refreshSuggestions() }
+        // Tap-anywhere dismissal, the way a native menu behaves: the catcher sits
+        // *behind* the bar and the panel but covers the screen, so tapping outside
+        // closes the panel while the bar's own controls keep their taps.
+        .background(alignment: .bottom) {
+            if showAddMenu {
+                Color.clear
+                    .frame(width: 2000, height: 2000)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.snappy(duration: 0.15)) { showAddMenu = false }
+                    }
+            }
+        }
+        // Focusing the field means the user moved on — close the panel so it can't
+        // float over the keyboard.
+        .onChange(of: focused) { isFocused in
+            if isFocused, showAddMenu {
+                withAnimation(.snappy(duration: 0.15)) { showAddMenu = false }
+            }
+            refreshSuggestions()
+        }
+        .animation(Theme.Motion.expand, value: showAddMenu)
         .animation(Theme.Motion.expand, value: suggestions?.panel != nil)
         .codegSensoryFeedback(.selection, trigger: pickTick)
+        // Leaving the screen must close the keyboard and keep it closed.
+        //
+        // Resigning alone was not enough: `ComposerTextView.updateUIView`
+        // re-asserts focus from `isFocused`, which is still true for a moment as
+        // the pop begins — so the keyboard came straight back and rode into the
+        // list ("返回后键盘还留在列表上"). Clearing `allowsFocus` first makes the
+        // re-assert a no-op instead of racing it.
+        .onDisappear {
+            allowsFocus = false
+            focused = false
+            KeyboardDismiss.close()
+        }
+        // The swipe-back gesture starts the pop before `onDisappear` runs; drop
+        // focus there so the keyboard can't ride into the list behind it. If the
+        // swipe is let go mid-drag and springs back, the probe sees the pop did
+        // not happen and hands the keyboard back.
+        .onInteractivePopGesture(
+            onBegin: {
+                focusBeforePop = focused
+                allowsFocus = false
+                focused = false
+                KeyboardDismiss.close()
+            },
+            onAbort: {
+                // Void `close()`'s deferred resigns first (they would drop the
+                // keyboard we're about to raise), then hand focus back.
+                KeyboardDismiss.cancelPendingClose()
+                allowsFocus = true
+                guard focusBeforePop else { return }
+                focused = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    guard focusBeforePop else { return }
+                    allowsFocus = true
+                    focused = true
+                }
+            }
+        )
+        .onAppear { allowsFocus = true }
     }
 
     /// "Use" inside the field, while the predicted prompt is its placeholder.
@@ -275,44 +358,70 @@ struct ComposeBar: View {
 
     @ViewBuilder
     private var addButton: some View {
-        Menu {
-            // Attach images. Disabled per-item when the attachment budget is full,
-            // so the insert actions below stay reachable.
-            if canAttachImages {
-                Section("Attach") {
-                    Button { showPhotoPicker = true } label: {
-                        Label("Photo Library", systemImage: "photo.on.rectangle")
-                    }
-                    .disabled(!canAttachMore)
-                    if isCameraAvailable {
-                        Button { showCamera = true } label: {
-                            Label("Camera", systemImage: "camera")
-                        }
-                        .disabled(!canAttachMore)
-                    }
-                    Button { showFileImporter = true } label: {
-                        Label("Files", systemImage: "folder")
-                    }
-                    .disabled(!canAttachMore)
-                }
-            }
-            // Insert text: quick messages, expert mentions, slash commands.
-            Section("Insert") {
-                ForEach(ComposeInsertModel.Source.allCases) { source in
-                    Button { presentedInsert = source } label: {
-                        Label(source.title, systemImage: source.systemImage)
-                    }
-                }
-            }
+        // A native `Menu` here damages this screen's keyboard avoidance on
+        // iOS 16 (see `showAddMenu`), so the panel is drawn in our own
+        // hierarchy and toggled by this button.
+        Button {
+            withAnimation(.snappy(duration: 0.18)) { showAddMenu.toggle() }
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 16, weight: .semibold))
                 .frame(width: 26, height: 26)
+                .foregroundStyle(Theme.textSecondary)
         }
         .codegGlassButtonStyle()
         .clipShape(Circle())
         .tint(Theme.textSecondary)
         .accessibilityLabel("Add or insert")
+    }
+
+    private var addMenuPanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(ComposeInsertModel.Source.displayOrder) { source in
+                menuRow(source.title, source.systemImage) { presentedInsert = source }
+            }
+            Divider().overlay(Theme.hairline)
+            if canAttachImages {
+                menuRow("Photo Library", "photo.on.rectangle", enabled: canAttachMore) { showPhotoPicker = true }
+                if isCameraAvailable {
+                    menuRow("Camera", "camera", enabled: canAttachMore) { showCamera = true }
+                }
+                menuRow("Files", "folder", enabled: canAttachMore) { showFileImporter = true }
+            }
+        }
+        .frame(minWidth: 220, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
+        .background(Theme.bgElevated, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                .stroke(Theme.surfaceStroke, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.28), radius: 16, y: 6)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func menuRow(
+        _ title: LocalizedStringKey,
+        _ icon: String,
+        enabled: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.15)) { showAddMenu = false }
+            action()
+        } label: {
+            HStack(spacing: 12) {
+                Text(title).font(.subheadline)
+                Spacer(minLength: 0)
+                Image(systemName: icon).font(.subheadline)
+            }
+            .foregroundStyle(enabled ? Theme.textPrimary : Theme.textTertiary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 
     @ViewBuilder
