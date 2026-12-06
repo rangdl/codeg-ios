@@ -178,7 +178,7 @@ final class McpSettingsModel: ObservableObject {
     private(set) var listing = Listing()
     var refreshError: String?
     /// The selected server's capabilities (set by the view).
-    let capabilities: ServerCapabilities?
+    var capabilities: ServerCapabilities?
     /// Per agent + key, a switch write in flight or its failure.
     private(set) var rowWrites: [String: RowWrite] = [:]
 
