@@ -155,7 +155,7 @@ struct SkillsSettingsView: View {
             }
             // Why New and Delete are off: the version isn't known yet, can't be
             // read, or is below the minimum.
-            !canCreateAndDelete {
+            if !canCreateAndDelete {
                 ServerVersionNotice(capabilities: capabilities, scope: .all)
             }
         }

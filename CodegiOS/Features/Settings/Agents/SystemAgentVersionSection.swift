@@ -21,7 +21,7 @@ struct SystemAgentVersionSection: View {
     /// The run on show: only one for the selected server.
     private var progress: SystemUpdateProgress? {
         guard let progress = model.systemUpdates[agent.agentType] else { return nil }
-        if let snapshot = progress.snapshot, let capabilities, !capabilities.isCurrent(snapshot) { return nil }
+        if let snapshot = progress.snapshot, !capabilities.isCurrent(snapshot) { return nil }
         return progress
     }
 
