@@ -65,6 +65,34 @@ struct SessionDetailView: View {
     /// never localized); the unnamed / new-task / loading fallbacks localize.
     /// The body of whichever sheet is up, split out of the `.sheet` closure:
     /// as one inline `switch` the expression was too heavy for the type checker.
+    /// Split out of `body`: with the arguments inline the expression was too
+    /// heavy for the type checker on iOS 16's toolchain.
+    private var composeBar: some View {
+        ComposeBar(
+            text: $model.draft,
+            isInFlight: model.isInFlight,
+            notice: model.notice,
+            attachments: model.attachments,
+            canAttachMore: model.canAttachMore,
+            canAttachImages: model.canAttachImages,
+            onAddAttachments: { model.addAttachments($0) },
+            onRemoveAttachment: { model.removeAttachment($0) },
+            onNotice: { model.notice = $0 },
+            onSend: { model.send() },
+            onStop: { model.cancel() },
+            onDismissNotice: { model.notice = nil },
+            insertModel: model.insertModel,
+            mentionModel: model.mentionModel,
+            canSteer: model.canSteer,
+            steerChannel: model.steerChannel,
+            isSteering: model.isSteering,
+            onSteer: { model.steerDraft() },
+            suggestion: model.promptSuggestionOffer,
+            onUseSuggestion: { model.usePromptSuggestion() },
+            suggestions: model.composer
+        )
+    }
+
     @ViewBuilder
     private func sheetBody(_ route: SheetRoute) -> some View {
         switch route {
@@ -532,29 +560,7 @@ struct SessionDetailView: View {
                     )
                     .transition(.opacity)
                 } else {
-                    ComposeBar(
-                        text: $model.draft,
-                        isInFlight: model.isInFlight,
-                        notice: model.notice,
-                        attachments: model.attachments,
-                        canAttachMore: model.canAttachMore,
-                        canAttachImages: model.canAttachImages,
-                        onAddAttachments: { model.addAttachments($0) },
-                        onRemoveAttachment: { model.removeAttachment($0) },
-                        onNotice: { model.notice = $0 },
-                        onSend: { model.send() },
-                        onStop: { model.cancel() },
-                        onDismissNotice: { model.notice = nil },
-                        insertModel: model.insertModel,
-                        mentionModel: model.mentionModel,
-                        canSteer: model.canSteer,
-                        steerChannel: model.steerChannel,
-                        isSteering: model.isSteering,
-                        onSteer: { model.steerDraft() },
-                        suggestion: model.promptSuggestionOffer,
-                        onUseSuggestion: { model.usePromptSuggestion() },
-                        suggestions: model.composer
-                    )
+                    composeBar
                     // A fork re-points the session under the composer; an
                     // ask's parked question is being looked for.
                     .disabled(model.isForking || model.isRecoveringAsk)
