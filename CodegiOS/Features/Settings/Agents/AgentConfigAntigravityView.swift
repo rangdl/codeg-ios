@@ -149,7 +149,7 @@ struct AntigravityConfigSection: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            { ServerVersionNotice(capabilities: capabilities, scope: .all) }
+            ServerVersionNotice(capabilities: capabilities, scope: .all)
             sourceCard
             if source == .provider, bindingShown, selectedProvider != nil { levelsCard }
             permissionsCard

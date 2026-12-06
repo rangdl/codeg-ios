@@ -443,10 +443,8 @@ struct SessionListView: View {
         return ScrollView {
             LazyVStack(spacing: 12) {
                 // A server older than the app supports: a standing upgrade notice.
-                {
-                    ServerVersionNotice(capabilities: capabilities)
-                        .padding(.horizontal, Theme.Layout.screenHMargin)
-                }
+                ServerVersionNotice(capabilities: capabilities)
+                    .padding(.horizontal, Theme.Layout.screenHMargin)
 
                 // A failed refresh over a list that still has rows: surface the
                 // error inline above the cards rather than swallowing it.
