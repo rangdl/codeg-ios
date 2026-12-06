@@ -66,7 +66,13 @@ struct TaskBoardView: View {
         .onChange(of: model.writes.navigations) { _ in drainNavigations() }
     }
 
-    /// The board's two sheets, behind one `.sheet`.
+    /// The board's two sheets, behind one `.sheet` (iOS 16 honours only the
+    /// last modifier attached to a view).
+    ///
+    /// Dismissal clears ONLY the sheet that was actually up. Clearing both (the
+    /// obvious spelling) also resets the other one's state, and because its
+    /// published `state` change re-runs the body, the *other* sheet's content
+    /// flashes for a frame as this one closes.
     private enum BoardSheet: Identifiable {
         case settings
         case forge
@@ -81,7 +87,11 @@ struct TaskBoardView: View {
                 return nil
             },
             set: { route in
-                if route == nil { model.settings.dismiss(); model.forge.dismiss() }
+                guard route == nil else { return }
+                // Whichever is open is the one the user is closing; the other
+                // is already nil, so calling its dismiss would only republish.
+                if model.settings.state != nil { model.settings.dismiss() }
+                else if model.forge.state != nil { model.forge.dismiss() }
             }
         )
     }

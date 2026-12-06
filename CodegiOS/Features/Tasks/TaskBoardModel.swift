@@ -11,9 +11,15 @@ final class TaskBoardModel: ObservableObject {
     let store: WorkTaskStore
     let writes: TaskWrites
     /// The task-settings sheet (the project's, or the global defaults).
+    ///
+    /// Subscribed to below: this view decides whether the sheet is up by
+    /// reading `settings.state`, and an `ObservableObject` does not propagate a
+    /// child object's changes on its own. Without the relay the gear sets the
+    /// state and nothing redraws — the sheet never appears.
     let settings: TaskSettingsEditor
-    /// The "from an issue or pull request" sheet.
+    /// The "from an issue or pull request" sheet. Relayed for the same reason.
     let forge: ForgeTaskCreator
+    private var childCancellables: Set<AnyCancellable> = []
     let fixedFolderID: Int?
     /// Identifies this view to the store's visibility count.
     let token = UUID()
@@ -41,6 +47,17 @@ private let defaults: UserDefaults
         writes = TaskWrites(capabilities: capabilities, store: store, backendFor: backendFor)
         settings = TaskSettingsEditor(capabilities: capabilities, backendFor: backendFor, onSaved: { [weak store] in store?.refreshNow() })
         forge = ForgeTaskCreator(capabilities: capabilities, backendFor: backendFor, onCreated: { [weak store] in store?.refreshNow() })
+        // Relay the child objects' changes. The view reads `settings.state` /
+        // `forge.state` to decide which sheet is up, and `store` / `writes` for
+        // the rows and the pending marks; an ObservableObject does not forward
+        // a nested ObservableObject's updates by itself. Without this the gear
+        // sets the state and nothing redraws, so the sheet never appears.
+        for child in [settings.objectWillChange, forge.objectWillChange,
+                      store.objectWillChange, writes.objectWillChange] {
+            child
+                .sink { [weak self] _ in self?.objectWillChange.send() }
+                .store(in: &childCancellables)
+        }
         loadFilter()
     }
 
