@@ -63,7 +63,7 @@ extension EnvironmentValues {
 struct TranscriptView<Header: View>: View {
     let turns: [MessageTurn]
     let pendingUserTurns: [MessageTurn]
-    let var liveTurn: LiveTurn?
+    let liveTurn: LiveTurn?
     /// When the live turn was rebuilt from a reattach snapshot, it is the
     /// authoritative complete in-flight reply; the persisted partial copy the
     /// agent is concurrently writing into `turns` is hidden so it isn't doubled.
