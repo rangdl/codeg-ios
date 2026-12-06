@@ -732,8 +732,8 @@ private struct PanelReading: Hashable {
     let epoch: Int
     let version: SemVer?
 
-    @MainActor init(_ capabilities: ServerCapabilities?) {
-        epoch = capabilities.identityEpoch ?? 0
+    @MainActor init(_ capabilities: ServerCapabilities) {
+        epoch = capabilities.identityEpoch
         version = capabilities.version
     }
 }

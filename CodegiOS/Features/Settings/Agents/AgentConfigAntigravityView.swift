@@ -607,7 +607,7 @@ struct AntigravityConfigSection: View {
         fetchingModels = true
         defer { fetchingModels = false }
         do {
-            guard let ticket, let caps = capabilities, caps.isCurrent(ticket.snapshot),
+            guard let ticket, capabilities.isCurrent(ticket.snapshot),
                   client.serverEndpoint == ServerEndpoint(ticket.snapshot.identity) else {
                 throw CapabilityGateError.identityChanged
             }
