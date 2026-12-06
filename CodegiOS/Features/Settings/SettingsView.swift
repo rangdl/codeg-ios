@@ -137,10 +137,11 @@ struct SettingsView: View {
 
     /// About (last): pushes the detail screen carrying the app + server version
     /// (already read by `ServerCapabilities` when the server was selected).
+    ///
+    /// Value-based, like every other row: mixing a view-based `NavigationLink`
+    /// into this stack hangs iOS 16 on the first push.
     private var aboutRow: some View {
-        NavigationLink {
-            AboutView(versionModel: ServerVersionModel(capabilities: capabilities), serverName: selectedServer?.name)
-        } label: {
+        NavigationLink(value: SettingsLeaf.about) {
             SettingsGroupedRowLabel(icon: "info.circle.fill", title: "About")
         }
         .buttonStyle(.plain)

@@ -127,11 +127,15 @@ struct ComposeBar: View {
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
-            if let suggestions, let panel = suggestions.panel {
-                ComposerSuggestionPanel(
-                    state: panel,
-                    onPick: { pickSuggestion($0, from: suggestions) },
-                    onSelectTab: { suggestions.selectTab($0) }
+            if let suggestions {
+                // A dedicated `@ObservedObject` host, so the panel redraws the
+                // instant the model's `trigger` changes. Reading `suggestions.panel`
+                // directly here does NOT subscribe to the model (it arrives as a
+                // bare optional `var`), so a freshly-typed `/` or `@` would only
+                // show up a keystroke later.
+                ComposerSuggestionPanelHost(
+                    model: suggestions,
+                    onPick: { pickSuggestion($0, from: suggestions) }
                 )
             }
 
@@ -616,6 +620,33 @@ private enum FirstResponder {
         let responder = found
         found = nil
         return responder
+    }
+}
+
+
+/// Hosts the inline `/`·`$`·`@` panel and subscribes to the suggestion model, so
+/// the panel redraws the moment `trigger` flips. Kept as its own `@ObservedObject`
+/// view because `ComposeBar` receives the model as a bare `var` (optional), which
+/// subscribes to nothing — the panel then only refreshed as a side effect of some
+/// other state change, one keystroke late.
+///
+/// Also observes the shared catalog: `panel` reads the catalog's `commands` /
+/// `skills` / `agents`, a *different* `ObservableObject` whose changes this
+/// model's own `objectWillChange` says nothing about. Upstream (`@Observable`)
+/// tracked those cross-object reads automatically.
+private struct ComposerSuggestionPanelHost: View {
+    @ObservedObject var model: ComposerSuggestionModel
+    @ObservedObject private var catalog = ComposerCatalog.shared
+    let onPick: (ComposerSuggestionRow) -> Void
+
+    var body: some View {
+        if let panel = model.panel {
+            ComposerSuggestionPanel(
+                state: panel,
+                onPick: onPick,
+                onSelectTab: { model.selectTab($0) }
+            )
+        }
     }
 }
 
