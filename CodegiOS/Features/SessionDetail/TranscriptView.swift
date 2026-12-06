@@ -354,6 +354,10 @@ struct TranscriptView<Header: View>: View {
             // default) would recompute its start past them and hide the very page
             // that was just fetched. Index 0 is also the one absolute index a
             // prepend cannot invalidate.
+            // Same compensation as the local reveal below: the server's page is
+            // prepended too, and without the anchor the viewport stays at the
+            // same pixel while everything above it grows.
+            scrollBox.anchorForPrepend()
             windowStartTurn = 0
             onLoadOlderTurns()
             return
@@ -516,8 +520,12 @@ struct TranscriptView<Header: View>: View {
                 let nearTop = (metrics.offsetY + metrics.topInset) < loadEarlierThreshold
                 guard nearTop != scrollFollow.wasNearTop else { return }
                 if nearTop {
+                    // A prepend still settling moves the offset itself; letting
+                    // that motion start another page chains reveals and is what
+                    // makes the viewport land on an unrelated message.
                     guard !stuckToBottom, !headLoaded,
-                          !isLoadingEarlier, !isLoadingOlderTurns else { return }
+                          !isLoadingEarlier, !isLoadingOlderTurns,
+                          !scrollBox.isCompensatingPrepend else { return }
                     scrollFollow.wasNearTop = true
                     loadEarlier()
                 } else {
@@ -611,19 +619,43 @@ final class TranscriptScrollBox {
     func anchorForPrepend() {
         guard let scrollView else { return }
         prependAnchor = (scrollView.contentSize.height, scrollView.contentOffset.y)
+        lastPrependHeight = nil
     }
 
     /// If a prepend was recorded and the content has since grown, shift the
     /// offset by the height added above and return true — the caller's metrics
-    /// reading is then stale, so it should skip the rest of that pass. One-shot:
-    /// cleared once applied.
+    /// reading is then stale, so it should skip the rest of that pass.
+    ///
+    /// **Kept until the height settles, not cleared on first sight.** A `List`
+    /// realizes rows lazily: a freshly prepended page grows the content height
+    /// over several layout passes, not one. Clearing after the first pass left
+    /// every later growth uncompensated, which is the reported "scroll up and it
+    /// jumps to the previous message's start": the offset stayed put while
+    /// hundreds of points were inserted above it. `lastHeight` tracks how much
+    /// has been accounted for; the anchor is dropped once a pass adds nothing,
+    /// so normal scrolling resumes immediately.
+    private var lastPrependHeight: CGFloat?
+
+    /// True while a prepend's height is still being absorbed. Callers use it to
+    /// hold off starting the NEXT page: the offset is moving under them while
+    /// this is set, which can cross the near-top threshold and otherwise kick
+    /// off a second reveal on top of the first.
+    var isCompensatingPrepend: Bool { prependAnchor != nil }
+
     func applyPrependAnchor(newContentHeight: CGFloat) -> Bool {
         guard let scrollView, let anchor = prependAnchor else { return false }
-        let added = newContentHeight - anchor.height
-        guard added > 1 else { return false }
-        prependAnchor = nil
+        let accounted = lastPrependHeight ?? anchor.height
+        let added = newContentHeight - accounted
+        guard added > 1 else {
+            // The page has finished laying out (or nothing was added at all):
+            // either way there is nothing left to compensate.
+            prependAnchor = nil
+            lastPrependHeight = nil
+            return false
+        }
+        lastPrependHeight = newContentHeight
         scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x,
-                                            y: anchor.offset + added), animated: false)
+                                            y: scrollView.contentOffset.y + added), animated: false)
         return true
     }
 
