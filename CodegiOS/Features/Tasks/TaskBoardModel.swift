@@ -8,12 +8,12 @@ import Observation
 /// writes go through ``TaskWrites``.
 @MainActor
 final class TaskBoardModel: ObservableObject {
-    @ObservedObject var store: WorkTaskStore
-    @ObservedObject var writes: TaskWrites
+    let store: WorkTaskStore
+    let writes: TaskWrites
     /// The task-settings sheet (the project's, or the global defaults).
-    @ObservedObject var settings: TaskSettingsEditor
+    let settings: TaskSettingsEditor
     /// The "from an issue or pull request" sheet.
-    @ObservedObject var forge: ForgeTaskCreator
+    let forge: ForgeTaskCreator
     let fixedFolderID: Int?
     /// Identifies this view to the store's visibility count.
     let token = UUID()

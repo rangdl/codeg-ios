@@ -59,10 +59,10 @@ final class AgentInstallMonitor {
         stream = nil
     }
 
-    private func ingest(_ payload: AnyJSON) {
-        guard payload["task_id"]?.string == taskId else { return }
-        let kind = payload["kind"]?.string ?? ""
-        let text = payload["payload"]?.string ?? ""
+    private func ingest(_ payload: JSONValue) {
+        guard payload["task_id"]?.stringValue == taskId else { return }
+        let kind = payload["kind"]?.stringValue ?? ""
+        let text = payload["payload"]?.stringValue ?? ""
         switch kind {
         case "started":
             status = .running

@@ -6,7 +6,7 @@ import SwiftUI
 /// that feeds the Activity tab and its badge.
 @MainActor
 final class AppModel: ObservableObject {
-    @ObservedObject var serverStore: ServerStore
+    let serverStore: ServerStore
 
     /// App-wide pulse of the selected server (running sessions, recents,
     /// folders) — the poll-based stand-in for the future persistent event hub.
@@ -22,7 +22,7 @@ final class AppModel: ObservableObject {
 
     /// The selected server's to-do board rows (appendix E §E.3.3), shared by
     /// every board view and task page; follows `capabilities`' reading.
-    @ObservedObject var taskBoard: WorkTaskStore
+    let taskBoard: WorkTaskStore
 
     // MARK: - Server selection
 

@@ -6,7 +6,7 @@ import SwiftUI
 /// its detail (definitions, each agent's switch, rename, remove); "+" adds a
 /// server as JSON or from a pasted configuration.
 struct McpSettingsView: View {
-    @State private var model: McpSettingsModel
+    @StateObject private var model: McpSettingsModel
     @State private var sheet: McpSheetRoute?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @EnvironmentObject private var events: ServerEventHub
@@ -20,7 +20,7 @@ struct McpSettingsView: View {
     /// server isn't known to lack the engine (an unknown version is fine —
     /// see `McpSettingsModel.ensureWritable`).
     private var writeTicket: ServerCapabilities.ReadingTicket? {
-        if let capabilities, McpSettingsModel.engineRefused(capabilities) { return nil }
+        if McpSettingsModel.engineRefused(capabilities) { return nil }
         return model.writeTicket
     }
 
@@ -55,7 +55,6 @@ struct McpSettingsView: View {
         // Changed elsewhere (the desktop, another client): re-read while this
         // screen is up, and poll while the event socket is down.
         .task {
-            guard let events else { return }
             for await _ in events.events([ServerChannel.mcpChanged]) { await model.load() }
         }
         .task { await events.fallbackPoll { await model.load() } }
@@ -88,7 +87,7 @@ struct McpSettingsView: View {
     private func list(_ inventory: McpModel) -> some View {
         ScrollView {
             LazyVStack(spacing: 10) {
-                if let capabilities, writeTicket == nil {
+                writeTicket == nil {
                     ServerVersionNotice(capabilities: capabilities, scope: .all)
                 }
                 if let error = model.refreshError {
@@ -241,7 +240,7 @@ struct McpServerDetailView: View {
     @EnvironmentObject private var capabilities: ServerCapabilities
 
     private var writeTicket: ServerCapabilities.ReadingTicket? {
-        if let capabilities, McpSettingsModel.engineRefused(capabilities) { return nil }
+        if McpSettingsModel.engineRefused(capabilities) { return nil }
         return model.writeTicket
     }
 
@@ -251,7 +250,7 @@ struct McpServerDetailView: View {
             if let inventory = model.model, let server = inventory.server(key) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        if let capabilities, writeTicket == nil {
+                        writeTicket == nil {
                             ServerVersionNotice(capabilities: capabilities, scope: .all)
                         }
                         McpRowFailureBanners(model: model, key: key)

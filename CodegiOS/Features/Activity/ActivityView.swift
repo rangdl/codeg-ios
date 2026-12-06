@@ -25,8 +25,8 @@ struct ActivityView: View {
     /// Keeps the board's rows fresh for the 待办 segment's count while the
     /// sessions feed shows.
     @State private var countToken = UUID()
-    @EnvironmentObject private var taskBoard
-    @EnvironmentObject private var capabilities
+    @EnvironmentObject private var taskBoard: WorkTaskStore
+    @EnvironmentObject private var capabilities: ServerCapabilities
 
     enum ActivitySegment: Hashable { case sessions, tasks }
 

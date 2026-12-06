@@ -198,7 +198,7 @@ struct ComposeBar: View {
         .codegSensoryFeedback(.selection, trigger: suggestionHaptic)
         // The inline `/`·`$`·`@` triggers read the text before the caret.
         .onChange(of: text) { _ in refreshSuggestions() }
-        .onChange(of: selection) { _ in refreshSuggestions() }
+        .onChange(of: caretUTF16) { _ in refreshSuggestions() }
         .onChange(of: focused) { _ in refreshSuggestions() }
         .animation(Theme.Motion.expand, value: suggestions?.panel != nil)
         .codegSensoryFeedback(.selection, trigger: pickTick)
@@ -231,7 +231,7 @@ struct ComposeBar: View {
 
     /// Report text + caret to the suggestion model.
     private func refreshSuggestions() {
-        suggestions?.update(text: text, caretUTF16: ComposerCaret.offset(of: selection, in: text), focused: focused)
+        suggestions?.update(text: text, caretUTF16: caretUTF16, focused: focused)
     }
 
     private func pickSuggestion(_ row: ComposerSuggestionRow, from model: ComposerSuggestionModel) {

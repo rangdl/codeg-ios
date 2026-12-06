@@ -9,8 +9,7 @@ struct ForgeCreateView: View {
     let folders: [FolderDetail]
     /// Open a task's page (the one already handling the item).
     let onOpenTask: (Int) -> Void
-    @EnvironmentObject private var capabilities
-
+    @EnvironmentObject private var capabilities: ServerCapabilities
     var body: some View {
         NavigationStack {
             Group {

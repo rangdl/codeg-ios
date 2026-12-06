@@ -13,7 +13,11 @@ struct ServerVersionModel {
         case unavailable
     }
 
-    @ObservedObject var capabilities: ServerCapabilities?
+    let capabilities: ServerCapabilities?
+
+    init(capabilities: ServerCapabilities?) {
+        self.capabilities = capabilities
+    }
 
     var state: State {
         guard let capabilities else { return .unavailable }

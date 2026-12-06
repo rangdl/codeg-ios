@@ -158,7 +158,7 @@ final class ConnectionWatcher {
                     scheduleReconnect(target)
                 }
                 return
-            case .appEvent:
+            case .channel:
                 // Legacy global channels (agent installs) ride the same socket; this
                 // subscriber does not consume them.
                 break

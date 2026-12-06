@@ -7,8 +7,8 @@ struct TaskDetailView: View {
     @StateObject private var model: TaskDetailModel
     @State private var token = UUID()
     @State private var showingDeleted = false
-    @EnvironmentObject private var capabilities
-    @EnvironmentObject private var hub
+    @EnvironmentObject private var capabilities: ServerCapabilities
+    @EnvironmentObject private var hub: ServerEventHub
     @Environment(\.openTaskConversation) private var openTaskConversation
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss

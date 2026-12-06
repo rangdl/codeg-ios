@@ -12,8 +12,7 @@ extension View {
 private struct TaskWriteSheets: ViewModifier {
     @ObservedObject var writes: TaskWrites
     let folders: [FolderDetail]
-    @EnvironmentObject private var capabilities
-
+    @EnvironmentObject private var capabilities: ServerCapabilities
     func body(content: Content) -> some View {
         content
             // One `.sheet` for the dialog and the editor: iOS 16 keeps only the
@@ -89,8 +88,7 @@ private struct TaskWriteSheets: ViewModifier {
 private struct TaskDialogSheet: View {
     @ObservedObject var writes: TaskWrites
     let dialog: TaskDialog
-    @EnvironmentObject private var capabilities
-
+    @EnvironmentObject private var capabilities: ServerCapabilities
     /// The open dialog as it is now (the sheet's `dialog` is the one it opened on).
     private var current: TaskDialog { writes.dialog?.id == dialog.id ? (writes.dialog ?? dialog) : dialog }
 

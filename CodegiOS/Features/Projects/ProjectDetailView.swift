@@ -84,8 +84,8 @@ private struct FolderDetailContent: View {
     @StateObject private var git: FolderGitModel
     @StateObject private var terminal: TerminalSession
     @State private var showCommit = false
-    @EnvironmentObject private var taskBoard
-    @EnvironmentObject private var capabilities
+    @EnvironmentObject private var taskBoard: WorkTaskStore
+    @EnvironmentObject private var capabilities: ServerCapabilities
 
     init(client: CodegClient, folder: FolderDetail, activity: ActivityModel) {
         self.client = client

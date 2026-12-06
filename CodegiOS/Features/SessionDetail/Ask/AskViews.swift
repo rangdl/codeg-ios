@@ -282,7 +282,7 @@ struct AskConversationsSection: View {
     }
 
     private func load() async {
-        guard let capabilities, let snapshot = capabilities.snapshot() else { return }
+        guard let snapshot = capabilities.snapshot() else { return }
         let key = loadKey
         failure = nil
         do {

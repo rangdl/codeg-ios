@@ -11,8 +11,7 @@ struct TaskEditorView: View {
     let fallbackFolders: [FolderDetail]
 
     @State private var showTemplates = false
-    @EnvironmentObject private var capabilities
-
+    @EnvironmentObject private var capabilities: ServerCapabilities
     var body: some View {
         NavigationStack {
             if let state = writes.editor {

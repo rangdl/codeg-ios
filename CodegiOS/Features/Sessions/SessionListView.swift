@@ -443,7 +443,7 @@ struct SessionListView: View {
         return ScrollView {
             LazyVStack(spacing: 12) {
                 // A server older than the app supports: a standing upgrade notice.
-                if let capabilities {
+                {
                     ServerVersionNotice(capabilities: capabilities)
                         .padding(.horizontal, Theme.Layout.screenHMargin)
                 }

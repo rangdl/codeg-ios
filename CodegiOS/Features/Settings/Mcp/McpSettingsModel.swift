@@ -131,7 +131,7 @@ struct McpSwitchQuestion: Identifiable {
 /// engine (`ensureWritable`); an answer that lands under a reading that has
 /// moved on is dropped.
 @MainActor
-final class McpSettingsModel {
+final class McpSettingsModel: ObservableObject {
     enum Phase: Equatable {
         case loading
         case loaded
@@ -178,7 +178,7 @@ final class McpSettingsModel {
     private(set) var listing = Listing()
     var refreshError: String?
     /// The selected server's capabilities (set by the view).
-    @ObservedObject var capabilities: ServerCapabilities?
+    let capabilities: ServerCapabilities?
     /// Per agent + key, a switch write in flight or its failure.
     private(set) var rowWrites: [String: RowWrite] = [:]
 

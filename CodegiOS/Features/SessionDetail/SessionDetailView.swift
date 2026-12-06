@@ -70,7 +70,7 @@ struct SessionDetailView: View {
         switch route {
         case .details:
             if let summary = model.summary {
-                SessionDetailsSheet(summary: summary, stats: model.sessionStats, folder: model.folder)
+                SessionDetailsSheet(summary: summary, stats: model.sessionStats, folder: model.folder, client: client)
             }
         case .messages:
             MessageNavigatorSheet(model: model)

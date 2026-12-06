@@ -7,7 +7,7 @@ import SwiftUI
 /// sidebar's 待办 row, and a project's 待办 tab (`fixedFolderID`).
 struct TaskBoardView: View {
     @StateObject private var model: TaskBoardModel
-    @EnvironmentObject private var capabilities
+    @EnvironmentObject private var capabilities: ServerCapabilities
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.openTaskConversation) private var openTaskConversation
     @Environment(\.openWorkTask) private var openWorkTask

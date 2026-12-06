@@ -707,7 +707,7 @@ struct AgentConfigSection: View {
                 AntigravityConfigSection(model: model, agent: agent, client: client, providers: providers)
                     .id(PanelReading(capabilities))
             } else {
-                if let capabilities, capabilities.version == nil {
+                capabilities.version == nil {
                     ServerVersionNotice(capabilities: capabilities, scope: .all)
                 }
                 DesktopManagedAgentNote()

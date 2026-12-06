@@ -41,11 +41,11 @@ final class SessionDetailViewModel: ObservableObject {
     /// Drives the agent-options sheet (mode + config selectors). Shares this
     /// model's chat connection so applying an option targets the same agent the
     /// next send will reuse.
-    @ObservedObject var agentOptions: AgentOptionsModel
+    let agentOptions: AgentOptionsModel
 
     /// Backs the compose "+" menu's insert pickers (quick messages / experts /
     /// slash commands). Pure-text inserts — no live connection required.
-    @ObservedObject var insertModel: ComposeInsertModel
+    let insertModel: ComposeInsertModel
     /// Backs the "+" menu's References picker (files / agents / assistants /
     /// sessions / commits). Its loaders are wired to this conversation's client
     /// and folder in `wireReferenceLoaders()`.
@@ -64,7 +64,7 @@ final class SessionDetailViewModel: ObservableObject {
     let disclosures = DisclosureStore()
     /// The composer's inline `/`·`$` menu and `@` panel, and the mention
     /// tokens the draft holds (encoded into links on every send).
-    @ObservedObject var composer: ComposerSuggestionModel
+    let composer: ComposerSuggestionModel
 
     // MARK: - Observable state
 
@@ -2890,7 +2890,7 @@ private let attentionOwner = UUID()
                     reconnectStream(into: live, connectionID: conn, reason: reason)
                 }
                 return
-            case .appEvent:
+            case .channel:
                 // Legacy global channels are not part of a session's stream.
                 break
             case .closed(let reason):
@@ -3268,7 +3268,7 @@ private let attentionOwner = UUID()
                     reconnectStream(into: live, connectionID: conn, reason: reason, reattach: true)
                 }
                 return
-            case .appEvent:
+            case .channel:
                 break
             case .closed(let reason):
                 // A socket drop while a turn is live is a transport blip — re-attach

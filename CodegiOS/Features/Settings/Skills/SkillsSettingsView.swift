@@ -102,7 +102,7 @@ struct SkillsSettingsView: View {
             case .delete(let flow):
                 SkillDeleteSheet(
                     flow: flow,
-                    confirm: { Task { if let capabilities { await model.confirmDelete(capabilities: capabilities) } } },
+                    confirm: { Task { { await model.confirmDelete(capabilities: capabilities) } } },
                     cancel: { model.cancelDelete() }
                 )
             }
@@ -115,7 +115,6 @@ struct SkillsSettingsView: View {
         // screen is up, and poll while the event socket is down. A reconnect
         // re-reads the agents too; a skills change only the shown agent's list.
         .task {
-            guard let events else { return }
             for await event in events.events([ServerChannel.skillsChanged]) {
                 if event == .refresh { await model.load() } else { await model.reloadCurrent() }
             }
@@ -156,7 +155,7 @@ struct SkillsSettingsView: View {
             }
             // Why New and Delete are off: the version isn't known yet, can't be
             // read, or is below the minimum.
-            if let capabilities, !canCreateAndDelete {
+            !canCreateAndDelete {
                 ServerVersionNotice(capabilities: capabilities, scope: .all)
             }
         }
@@ -226,7 +225,6 @@ struct SkillsSettingsView: View {
                                 if skill.isDeletable, let agent = model.resultAgent {
                                     Divider()
                                     Button(role: .destructive) {
-                                        guard let capabilities else { return }
                                         Task { await model.beginDelete(skill, agent: agent, capabilities: capabilities) }
                                     } label: {
                                         Label("Delete", systemImage: "trash")
@@ -252,13 +250,11 @@ struct SkillsSettingsView: View {
         switch route {
         case .add(let agent, let snapshot):
             SkillEditorSheet(mode: .create, agent: agent, loadContent: { try await model.content(of: $0, agent: agent) }) { id, scope, content, layout in
-                guard let capabilities else { throw CapabilityGateError.versionUnknown }
                 try await model.create(skillId: id, scope: scope, content: content, layout: layout, agent: agent,
                                        snapshot: snapshot, capabilities: capabilities)
             }
         case .edit(let skill, let agent, let snapshot):
             SkillEditorSheet(mode: .edit(skill), agent: agent, loadContent: { try await model.content(of: $0, agent: agent) }) { id, scope, content, layout in
-                guard let capabilities else { throw CapabilityGateError.versionUnknown }
                 try await model.save(skillId: id, scope: scope, content: content, layout: layout, agent: agent,
                                      snapshot: snapshot, capabilities: capabilities)
             }

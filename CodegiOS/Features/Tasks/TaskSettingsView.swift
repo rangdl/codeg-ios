@@ -10,8 +10,7 @@ struct TaskSettingsView: View {
     @ObservedObject var editor: TaskSettingsEditor
     /// The project's name; nil for the global defaults.
     let folderName: String?
-    @EnvironmentObject private var capabilities
-
+    @EnvironmentObject private var capabilities: ServerCapabilities
     var body: some View {
         NavigationStack {
             Group {

@@ -89,7 +89,11 @@ struct RootView: View {
         .onAppear { model.capabilities.setIdentity(model.serverIdentity) }
         // The board's rows follow the capabilities' reading: another server
         // starts over, a newly confirmed version reads them again.
-        .onChange(of: model.capabilities.ticket()) { phase in
+        .onChange(of: model.capabilities.ticket()) { _ in
+            model.taskBoard.readingChanged()
+        }
+        .onAppear { model.taskBoard.readingChanged() }
+        .onChange(of: scenePhase) { phase in
             switch phase {
             case .background:
                 wasInBackground = true
